@@ -1,5 +1,5 @@
 /**
- * lifecycle.js — Install & Uninstall hooks for the Travel Router (PIA VPN) plugin.
+ * lifecycle.js — Install, Uninstall, and Boot Auto-Start hooks for Travel Router (PIA VPN).
  */
 const path = require('path');
 
@@ -43,4 +43,31 @@ async function onUninstall({ pluginDir, log }) {
     return { ok: true };
 }
 
-module.exports = { onInstall, onUninstall };
+async function onBoot({ pluginDir, execCmd }) {
+    try {
+        const travelRouter = require(path.join(pluginDir, 'travel-router.js'));
+        const cfg = travelRouter.loadConfig();
+        if (!cfg || !cfg.autoStartOnBoot) return;
+
+        const st = await travelRouter.getRouterStatus();
+        if (st && st.running) return;
+
+        // Wait up to 18s after cold boot for WAN interface to receive an IPv4 address
+        if (cfg.wanInterface) {
+            for (let i = 0; i < 12; i++) {
+                const ipCheck = await execCmd('ip', ['-4', 'addr', 'show', 'dev', cfg.wanInterface], 2500);
+                if (ipCheck.ok && /inet\s+[0-9.]+/.test(ipCheck.stdout)) break;
+                await new Promise(r => setTimeout(r, 1500));
+            }
+        }
+
+        const res = await travelRouter.startRouter(cfg);
+        if (!res.ok) {
+            console.warn('Travel Router auto-start on boot failed:', res.message);
+        }
+    } catch (e) {
+        console.warn('Travel Router boot hook skipped:', e.message);
+    }
+}
+
+module.exports = { onInstall, onUninstall, onBoot };

@@ -515,6 +515,17 @@
                     <span class="toggle-slider"></span>
                 </label>
             </div>
+
+            <div class="row">
+                <div class="row-info">
+                    <span class="row-label">Start Automatically on Device Boot</span>
+                    <span class="row-sub">Automatically connect PIA VPN and launch your secure hotspot whenever this device powers on</span>
+                </div>
+                <label class="toggle-switch">
+                    <input type="checkbox" id="autostart-toggle" onchange="onFormChanged()">
+                    <span class="toggle-slider"></span>
+                </label>
+            </div>
         </div>
 
         <!-- CARD 4: CONNECTED CLIENTS & LOGS -->
@@ -592,7 +603,8 @@
                 piaRegion: document.getElementById('pia-region-select').value,
                 piaUsername: document.getElementById('pia-user-input').value.trim(),
                 piaPassword: document.getElementById('pia-pass-input').value,
-                killSwitch: document.getElementById('killswitch-toggle').checked
+                killSwitch: document.getElementById('killswitch-toggle').checked,
+                autoStartOnBoot: document.getElementById('autostart-toggle').checked
             };
         }
 
@@ -811,6 +823,7 @@
             document.getElementById('pia-user-input').value = cfg.piaUsername || '';
             document.getElementById('pia-pass-input').value = cfg.piaPassword || '';
             document.getElementById('killswitch-toggle').checked = cfg.killSwitch !== false;
+            document.getElementById('autostart-toggle').checked = !!cfg.autoStartOnBoot;
 
             await Promise.all([
                 refreshInterfaces(),

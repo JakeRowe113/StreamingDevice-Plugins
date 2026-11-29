@@ -28,7 +28,8 @@ const DEFAULT_CONFIG = {
     piaUsername: '',
     piaPassword: '',
     piaRegion: 'us_east.ovpn',
-    killSwitch: true
+    killSwitch: true,
+    autoStartOnBoot: false
 };
 
 function ensureDirs() {
