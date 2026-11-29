@@ -361,6 +361,32 @@ async function fetchPublicVpnInfo() {
     }
 }
 
+async function runPrivilegedHelper(args, onLog = null) {
+    // Electron renderer processes have PR_SET_NO_NEW_PRIVS set by Chromium's sandbox,
+    // which prevents sudo from elevating. Delegate to main.js IPC when in renderer!
+    if (typeof process !== 'undefined' && process.type === 'renderer') {
+        try {
+            const { ipcRenderer } = require('electron');
+            const logHandler = (_event, payload) => {
+                if (payload && payload.pluginId === 'travel-router' && typeof onLog === 'function') {
+                    onLog(payload.line);
+                }
+            };
+            ipcRenderer.on('plugin-helper-log', logHandler);
+            try {
+                return await ipcRenderer.invoke('run-plugin-helper', {
+                    pluginId: 'travel-router',
+                    scriptName: 'travel-router-helper.sh',
+                    args
+                });
+            } finally {
+                ipcRenderer.removeListener('plugin-helper-log', logHandler);
+            }
+        } catch (e) {}
+    }
+    return runStreaming('sudo', ['-n', HELPER_SCRIPT, ...args], onLog, 60000);
+}
+
 async function startRouter(cfgInput = null, onLog = null) {
     const log = (m) => { if (typeof onLog === 'function') onLog(m); };
     const cfg = cfgInput ? saveConfig(cfgInput) : loadConfig();
@@ -419,7 +445,7 @@ async function startRouter(cfgInput = null, onLog = null) {
     };
     fs.writeFileSync(RUNTIME_CFG_FILE, JSON.stringify(runtimePayload, null, 2), { mode: 0o600 });
 
-    const res = await runStreaming('sudo', ['-n', HELPER_SCRIPT, 'start', RUNTIME_CFG_FILE], log, 60000);
+    const res = await runPrivilegedHelper(['start', RUNTIME_CFG_FILE], log);
     try { fs.unlinkSync(RUNTIME_CFG_FILE); } catch (e) {}
 
     if (!res.ok) {
@@ -441,7 +467,7 @@ async function startRouter(cfgInput = null, onLog = null) {
 
 async function stopRouter(onLog = null) {
     const log = (m) => { if (typeof onLog === 'function') onLog(m); };
-    const res = await runStreaming('sudo', ['-n', HELPER_SCRIPT, 'stop'], log, 25000);
+    const res = await runPrivilegedHelper(['stop'], log);
     if (!res.ok) {
         return {
             ok: false,
@@ -471,6 +497,7 @@ module.exports = {
     listNetworkInterfaces,
     getRouterStatus,
     fetchPublicVpnInfo,
+    runPrivilegedHelper,
     startRouter,
     stopRouter,
     removeLocalData

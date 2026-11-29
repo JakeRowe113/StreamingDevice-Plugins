@@ -13,10 +13,7 @@ async function onInstall({ pluginDir, log, execCmd, runStreamingCmd }) {
 
     if (!ovpnCheck.ok || !unzipCheck.ok) {
         log('Installing required networking packages (openvpn, iptables, dnsmasq-base, unzip)...');
-        let depRes = await runStreamingCmd('sudo', ['-n', travelRouter.HELPER_SCRIPT, 'install-deps'], log, 240000);
-        if (!depRes.ok) {
-            depRes = await runStreamingCmd('sudo', ['-n', 'apt-get', 'install', '-y', 'openvpn', 'iptables', 'dnsmasq-base', 'curl', 'unzip'], log, 240000);
-        }
+        await travelRouter.runPrivilegedHelper(['install-deps'], log);
         const recheck = await execCmd('which', ['openvpn'], 3000);
         if (!recheck.ok) {
             return {
