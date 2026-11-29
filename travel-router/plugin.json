@@ -2,7 +2,7 @@
   "id": "travel-router",
   "name": "Travel Router (PIA VPN)",
   "category": "Networking & Security",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "author": "Rowe Network",
   "description": "Turn your device into a secure mini travel router. Choose WAN & LAN interfaces, broadcast a custom WPA2 Wi-Fi SSID & password (or shared Ethernet LAN), and tunnel all connected devices through Private Internet Access VPN with a strict Kill Switch and optional auto-start on boot.",
   "svgIcon": "router",

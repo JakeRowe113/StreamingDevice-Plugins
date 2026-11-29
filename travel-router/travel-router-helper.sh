@@ -110,6 +110,11 @@ case "${ACTION}" in
             --config "${OVPN_FILE}" \
             --auth-user-pass "${AUTH_FILE}" \
             --auth-nocache \
+            --data-ciphers AES-128-GCM:AES-256-GCM:AES-128-CBC:AES-256-CBC \
+            --data-ciphers-fallback aes-128-cbc \
+            --remote-random \
+            --resolv-retry 5 \
+            --server-poll-timeout 6 \
             --dev tun_pia0 \
             --script-security 2 \
             --daemon streaming-travel-router \
