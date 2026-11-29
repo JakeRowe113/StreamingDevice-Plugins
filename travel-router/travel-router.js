@@ -1,0 +1,476 @@
+/**
+ * travel-router.js
+ * Backend manager for the StreamingDevice-Host Travel Router (PIA VPN) Plugin.
+ * Handles network interface discovery (WAN/LAN), Private Internet Access OpenVPN
+ * server profiles, secure config storage, start/stop lifecycle, and client/IP status.
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFile, spawn } = require('child_process');
+
+const CONFIG_ROOT = path.join(os.homedir(), '.config', 'streaming-device');
+const TR_DIR = path.join(CONFIG_ROOT, 'travel-router');
+const OVPN_DIR = path.join(TR_DIR, 'ovpn');
+const CONFIG_FILE = path.join(TR_DIR, 'config.json');
+const AUTH_FILE = path.join(TR_DIR, 'pia-auth.txt');
+const RUNTIME_CFG_FILE = path.join(TR_DIR, 'runtime-start.json');
+const HELPER_SCRIPT = path.join(__dirname, 'travel-router-helper.sh');
+const OVPN_LOG_FILE = '/tmp/streaming-travel-router-ovpn.log';
+const PIA_OVPN_ZIP_URL = 'https://www.privateinternetaccess.com/openvpn/openvpn.zip';
+
+const DEFAULT_CONFIG = {
+    wanInterface: '',
+    lanInterface: '',
+    ssid: 'Rowe-Travel-VPN',
+    wifiPassword: '',
+    band: 'bg', // 'bg' (2.4 GHz) | 'a' (5 GHz)
+    piaUsername: '',
+    piaPassword: '',
+    piaRegion: 'us_east.ovpn',
+    killSwitch: true
+};
+
+function ensureDirs() {
+    if (!fs.existsSync(CONFIG_ROOT)) fs.mkdirSync(CONFIG_ROOT, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(TR_DIR)) fs.mkdirSync(TR_DIR, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(OVPN_DIR)) fs.mkdirSync(OVPN_DIR, { recursive: true, mode: 0o700 });
+}
+
+function loadConfig() {
+    try {
+        if (fs.existsSync(CONFIG_FILE)) {
+            const raw = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+            return Object.assign({}, DEFAULT_CONFIG, raw || {});
+        }
+    } catch (e) {}
+    return Object.assign({}, DEFAULT_CONFIG);
+}
+
+function saveConfig(partial) {
+    ensureDirs();
+    const merged = Object.assign({}, loadConfig(), partial || {});
+    try {
+        fs.writeFileSync(CONFIG_FILE, JSON.stringify(merged, null, 2), { mode: 0o600 });
+        try { fs.chmodSync(CONFIG_FILE, 0o600); } catch (e) {}
+    } catch (e) {
+        console.error('Failed to save Travel Router config:', e);
+    }
+    return merged;
+}
+
+function execCmd(bin, args, timeout = 8000) {
+    return new Promise((resolve) => {
+        execFile(bin, args, { timeout, env: Object.assign({}, process.env, { LC_ALL: 'C' }) }, (error, stdout, stderr) => {
+            resolve({
+                ok: !error,
+                stdout: (stdout || '').toString(),
+                stderr: (stderr || '').toString(),
+                error
+            });
+        });
+    });
+}
+
+function runStreaming(bin, args, onLog, timeoutMs = 90000) {
+    return new Promise((resolve) => {
+        let stdoutBuf = '';
+        let stderrBuf = '';
+        let done = false;
+        let child;
+        try {
+            child = spawn(bin, args, { env: Object.assign({}, process.env, { LC_ALL: 'C' }) });
+        } catch (err) {
+            resolve({ ok: false, stdout: '', stderr: err.message });
+            return;
+        }
+        const timer = setTimeout(() => {
+            if (!done) {
+                done = true;
+                try { child.kill('SIGTERM'); } catch (e) {}
+                resolve({ ok: false, stdout: stdoutBuf, stderr: stderrBuf + '\nTimed out.' });
+            }
+        }, timeoutMs);
+
+        const emitLines = (chunk) => {
+            if (typeof onLog !== 'function') return;
+            chunk.toString().split(/[\r\n]+/).map(s => s.trim()).filter(Boolean).forEach(l => onLog(l));
+        };
+        child.stdout.on('data', (d) => { stdoutBuf += d.toString(); emitLines(d); });
+        child.stderr.on('data', (d) => { stderrBuf += d.toString(); emitLines(d); });
+        child.on('error', (err) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve({ ok: false, stdout: stdoutBuf, stderr: err.message });
+        });
+        child.on('close', (code) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve({ ok: code === 0, stdout: stdoutBuf, stderr: stderrBuf });
+        });
+    });
+}
+
+function hasPiaProfilesSync() {
+    try {
+        if (!fs.existsSync(OVPN_DIR)) return false;
+        return fs.readdirSync(OVPN_DIR).some(f => f.toLowerCase().endsWith('.ovpn'));
+    } catch (e) {
+        return false;
+    }
+}
+
+async function downloadPiaProfiles(onLog = null) {
+    const log = (m) => { if (typeof onLog === 'function') onLog(m); };
+    ensureDirs();
+    const zipPath = path.join(TR_DIR, 'pia-openvpn.zip');
+
+    log('Downloading official Private Internet Access OpenVPN server profiles...');
+    const dlRes = await runStreaming('curl', ['-fsSL', '--max-time', '45', '-o', zipPath, PIA_OVPN_ZIP_URL], log, 50000);
+    if (!dlRes.ok || !fs.existsSync(zipPath)) {
+        return { ok: false, message: (dlRes.stderr || 'Failed to download PIA OpenVPN profiles. Check internet connection.').trim() };
+    }
+
+    log('Extracting PIA server profiles & certificates...');
+    const unzipRes = await runStreaming('unzip', ['-o', '-q', zipPath, '-d', OVPN_DIR], log, 30000);
+    try { fs.unlinkSync(zipPath); } catch (e) {}
+
+    if (!unzipRes.ok || !hasPiaProfilesSync()) {
+        return { ok: false, message: (unzipRes.stderr || 'Failed to extract PIA OpenVPN archive.').trim() };
+    }
+
+    const count = listPiaRegions().length;
+    log(`Loaded ${count} PIA VPN server regions.`);
+    return { ok: true, count };
+}
+
+function formatRegionName(filename) {
+    const base = filename.replace(/\.ovpn$/i, '');
+    return base
+        .split(/[_-]+/)
+        .map(w => {
+            const up = w.toUpperCase();
+            if (['US', 'UK', 'CA', 'DE', 'NL', 'JP', 'AU', 'FR', 'CH', 'SE', 'IT', 'ES', 'UAE', 'DC', 'NYC'].includes(up)) return up;
+            return w.charAt(0).toUpperCase() + w.slice(1);
+        })
+        .join(' ');
+}
+
+function listPiaRegions() {
+    try {
+        if (!fs.existsSync(OVPN_DIR)) return [];
+        const files = fs.readdirSync(OVPN_DIR).filter(f => f.toLowerCase().endsWith('.ovpn'));
+        const preferredPrefix = ['us_east', 'us_new_york', 'us_chicago', 'us_atlanta', 'us_west', 'us_california', 'us_seattle', 'us_texas', 'us_florida', 'ca_toronto', 'uk_london'];
+        return files.map(file => {
+            const stem = file.replace(/\.ovpn$/i, '').toLowerCase();
+            const pIdx = preferredPrefix.findIndex(p => stem.startsWith(p));
+            return {
+                file,
+                label: formatRegionName(file),
+                priority: pIdx >= 0 ? pIdx : (stem.startsWith('us_') ? 20 : 50)
+            };
+        }).sort((a, b) => (a.priority - b.priority) || a.label.localeCompare(b.label));
+    } catch (e) {
+        return [];
+    }
+}
+
+async function listNetworkInterfaces() {
+    const interfaces = [];
+    const nmRes = await execCmd('nmcli', ['-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device'], 4000);
+    const ipRes = await execCmd('ip', ['-j', '-4', 'addr'], 3000);
+
+    const ipMap = {};
+    if (ipRes.ok && ipRes.stdout.trim()) {
+        try {
+            const parsed = JSON.parse(ipRes.stdout);
+            parsed.forEach(iface => {
+                const v4 = (iface.addr_info || []).find(a => a.family === 'inet');
+                if (v4 && v4.local) ipMap[iface.ifname] = v4.local;
+            });
+        } catch (e) {}
+    }
+
+    if (nmRes.ok && nmRes.stdout.trim()) {
+        nmRes.stdout.trim().split('\n').forEach(line => {
+            const parts = line.split(':');
+            const dev = (parts[0] || '').trim();
+            const type = (parts[1] || '').trim().toLowerCase();
+            const state = (parts[2] || '').trim();
+            const conn = parts.slice(3).join(':').trim();
+            if (!dev || dev === 'lo' || dev.startsWith('tun') || dev.startsWith('p2p-dev-')) return;
+            if (type !== 'wifi' && type !== 'ethernet') return;
+            interfaces.push({
+                name: dev,
+                type,
+                state,
+                connection: conn && conn !== '--' ? conn : '',
+                ip: ipMap[dev] || ''
+            });
+        });
+    }
+
+    // Fallback to /sys/class/net if nmcli didn't return physical interfaces
+    if (interfaces.length === 0) {
+        try {
+            const netDir = '/sys/class/net';
+            if (fs.existsSync(netDir)) {
+                fs.readdirSync(netDir).forEach(dev => {
+                    if (dev === 'lo' || dev.startsWith('tun') || dev.startsWith('veth') || dev.startsWith('docker') || dev.startsWith('br-')) return;
+                    const isWifi = fs.existsSync(path.join(netDir, dev, 'wireless')) || /^wl/i.test(dev);
+                    interfaces.push({
+                        name: dev,
+                        type: isWifi ? 'wifi' : 'ethernet',
+                        state: 'available',
+                        connection: '',
+                        ip: ipMap[dev] || ''
+                    });
+                });
+            }
+        } catch (e) {}
+    }
+
+    return interfaces;
+}
+
+async function getConnectedClients(lanIf) {
+    if (!lanIf) return [];
+    const clients = [];
+    const leaseHostnameMap = {};
+
+    // Read NetworkManager dnsmasq leases if readable
+    try {
+        const nmDir = '/var/lib/NetworkManager';
+        if (fs.existsSync(nmDir)) {
+            const leaseFiles = fs.readdirSync(nmDir).filter(f => f.endsWith('.leases'));
+            leaseFiles.forEach(f => {
+                try {
+                    const content = fs.readFileSync(path.join(nmDir, f), 'utf8');
+                    content.split('\n').forEach(line => {
+                        const p = line.trim().split(/\s+/);
+                        // <expiry> <mac> <ip> <hostname> <clientid>
+                        if (p.length >= 4 && p[2].startsWith('10.42.0.')) {
+                            leaseHostnameMap[p[2]] = {
+                                mac: p[1].toUpperCase(),
+                                hostname: p[3] !== '*' ? p[3] : ''
+                            };
+                        }
+                    });
+                } catch (e) {}
+            });
+        }
+    } catch (e) {}
+
+    const neighRes = await execCmd('ip', ['neigh', 'show', 'dev', lanIf], 3000);
+    if (neighRes.ok && neighRes.stdout.trim()) {
+        neighRes.stdout.trim().split('\n').forEach(line => {
+            const m = line.match(/^([0-9.]+)\s+lladdr\s+([0-9a-f:]+)\s+(\S+)/i);
+            if (m && !/FAILED/i.test(m[3])) {
+                const ip = m[1];
+                const mac = m[2].toUpperCase();
+                const lease = leaseHostnameMap[ip] || {};
+                clients.push({
+                    ip,
+                    mac,
+                    hostname: lease.hostname || 'Connected Device',
+                    state: m[3]
+                });
+            }
+        });
+    }
+
+    Object.entries(leaseHostnameMap).forEach(([ip, info]) => {
+        if (!clients.some(c => c.ip === ip)) {
+            clients.push({
+                ip,
+                mac: info.mac,
+                hostname: info.hostname || 'DHCP Client',
+                state: 'LEASED'
+            });
+        }
+    });
+
+    return clients;
+}
+
+async function getRouterStatus() {
+    const cfg = loadConfig();
+    const [tunRes, nmActiveRes] = await Promise.all([
+        execCmd('ip', ['-4', 'addr', 'show', 'dev', 'tun_pia0'], 2500),
+        execCmd('nmcli', ['-t', '-f', 'NAME,DEVICE', 'connection', 'show', '--active'], 3000)
+    ]);
+
+    const tunUp = tunRes.ok && /inet\s+([0-9.]+)/.test(tunRes.stdout);
+    const tunIp = tunUp ? (tunRes.stdout.match(/inet\s+([0-9.]+)/)[1] || '') : '';
+
+    let lanUp = false;
+    let activeLanDev = cfg.lanInterface || '';
+    if (nmActiveRes.ok && nmActiveRes.stdout.trim()) {
+        nmActiveRes.stdout.trim().split('\n').forEach(line => {
+            const [name, dev] = line.split(':');
+            if (name === 'streaming-travel-lan') {
+                lanUp = true;
+                if (dev) activeLanDev = dev.trim();
+            }
+        });
+    }
+
+    const clients = lanUp ? await getConnectedClients(activeLanDev) : [];
+
+    let recentLogs = [];
+    try {
+        if (fs.existsSync(OVPN_LOG_FILE)) {
+            recentLogs = fs.readFileSync(OVPN_LOG_FILE, 'utf8')
+                .split('\n')
+                .map(l => l.trim())
+                .filter(Boolean)
+                .slice(-18);
+        }
+    } catch (e) {}
+
+    return {
+        running: tunUp && lanUp,
+        tunUp,
+        tunIp,
+        lanUp,
+        activeLanDev,
+        lanGateway: lanUp ? '10.42.0.1' : '',
+        clients,
+        recentLogs,
+        config: cfg
+    };
+}
+
+async function fetchPublicVpnInfo() {
+    const res = await execCmd('curl', ['--interface', 'tun_pia0', '-fsSL', '--max-time', '5', 'https://ipinfo.io/json'], 6000);
+    if (!res.ok || !res.stdout.trim()) return null;
+    try {
+        const data = JSON.parse(res.stdout);
+        return {
+            ip: data.ip || '',
+            city: data.city || '',
+            region: data.region || '',
+            country: data.country || '',
+            org: data.org || ''
+        };
+    } catch (e) {
+        return null;
+    }
+}
+
+async function startRouter(cfgInput = null, onLog = null) {
+    const log = (m) => { if (typeof onLog === 'function') onLog(m); };
+    const cfg = cfgInput ? saveConfig(cfgInput) : loadConfig();
+
+    if (!cfg.wanInterface || !cfg.lanInterface) {
+        return { ok: false, message: 'Please select both a WAN (Internet) interface and a LAN (Private Network) interface.' };
+    }
+    if (cfg.wanInterface === cfg.lanInterface) {
+        return { ok: false, message: 'WAN and LAN must use two different network interfaces (e.g. Ethernet WAN + Wi-Fi LAN, or a second USB Wi-Fi/Ethernet adapter).' };
+    }
+    if (!cfg.piaUsername || !cfg.piaPassword) {
+        return { ok: false, message: 'Please enter your Private Internet Access (PIA) username and password.' };
+    }
+
+    const ifaces = await listNetworkInterfaces();
+    const lanObj = ifaces.find(i => i.name === cfg.lanInterface);
+    const lanType = lanObj ? lanObj.type : (/^wl/i.test(cfg.lanInterface) ? 'wifi' : 'ethernet');
+
+    if (lanType === 'wifi') {
+        if (!cfg.ssid || !cfg.ssid.trim()) {
+            return { ok: false, message: 'Please enter a Wi-Fi SSID name for your Travel Router.' };
+        }
+        if (!cfg.wifiPassword || cfg.wifiPassword.length < 8) {
+            return { ok: false, message: 'Wi-Fi WPA2 password must be at least 8 characters long.' };
+        }
+    }
+
+    if (!hasPiaProfilesSync()) {
+        const dl = await downloadPiaProfiles(log);
+        if (!dl.ok) return dl;
+    }
+
+    const regions = listPiaRegions();
+    const chosenFile = regions.some(r => r.file === cfg.piaRegion)
+        ? cfg.piaRegion
+        : (regions[0] && regions[0].file);
+    if (!chosenFile) {
+        return { ok: false, message: 'No PIA OpenVPN region profiles found.' };
+    }
+    const ovpnPath = path.join(OVPN_DIR, chosenFile);
+
+    ensureDirs();
+    fs.writeFileSync(AUTH_FILE, `${cfg.piaUsername.trim()}\n${cfg.piaPassword}\n`, { mode: 0o600 });
+    try { fs.chmodSync(AUTH_FILE, 0o600); } catch (e) {}
+
+    const runtimePayload = {
+        wanInterface: cfg.wanInterface,
+        lanInterface: cfg.lanInterface,
+        lanType,
+        ssid: (cfg.ssid || 'Rowe-Travel-VPN').trim(),
+        wifiPassword: cfg.wifiPassword,
+        band: cfg.band === 'a' ? 'a' : 'bg',
+        ovpnPath,
+        authPath: AUTH_FILE,
+        killSwitch: cfg.killSwitch !== false
+    };
+    fs.writeFileSync(RUNTIME_CFG_FILE, JSON.stringify(runtimePayload, null, 2), { mode: 0o600 });
+
+    const res = await runStreaming('sudo', ['-n', HELPER_SCRIPT, 'start', RUNTIME_CFG_FILE], log, 60000);
+    try { fs.unlinkSync(RUNTIME_CFG_FILE); } catch (e) {}
+
+    if (!res.ok) {
+        const errText = (res.stderr || res.stdout || '').trim();
+        if (/sudo: a password is required/i.test(errText)) {
+            return {
+                ok: false,
+                message: `Sudoers permission needed once: sudo sh -c 'echo "$(whoami) ALL=(root) NOPASSWD: ${HELPER_SCRIPT}" > /etc/sudoers.d/streaming-travel-router'`
+            };
+        }
+        return {
+            ok: false,
+            message: errText.split('\n').slice(-2).join(' ') || 'Failed to start Travel Router.'
+        };
+    }
+
+    return { ok: true, message: 'Travel Router is online and tunneling all traffic through PIA VPN.' };
+}
+
+async function stopRouter(onLog = null) {
+    const log = (m) => { if (typeof onLog === 'function') onLog(m); };
+    const res = await runStreaming('sudo', ['-n', HELPER_SCRIPT, 'stop'], log, 25000);
+    if (!res.ok) {
+        return {
+            ok: false,
+            message: (res.stderr || res.stdout || 'Failed to stop Travel Router.').trim()
+        };
+    }
+    return { ok: true, message: 'Travel Router stopped.' };
+}
+
+function removeLocalData() {
+    try {
+        if (fs.existsSync(TR_DIR)) {
+            fs.rmSync(TR_DIR, { recursive: true, force: true });
+        }
+    } catch (e) {}
+}
+
+module.exports = {
+    TR_DIR,
+    OVPN_DIR,
+    HELPER_SCRIPT,
+    loadConfig,
+    saveConfig,
+    hasPiaProfilesSync,
+    downloadPiaProfiles,
+    listPiaRegions,
+    listNetworkInterfaces,
+    getRouterStatus,
+    fetchPublicVpnInfo,
+    startRouter,
+    stopRouter,
+    removeLocalData
+};

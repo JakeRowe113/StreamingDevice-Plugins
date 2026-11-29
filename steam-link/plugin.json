@@ -1,0 +1,28 @@
+{
+  "id": "steam-link",
+  "name": "Steam Link",
+  "category": "Gaming",
+  "version": "1.0.0",
+  "author": "Valve Corporation",
+  "description": "Stream games from your gaming PC over your local network with Intel VA-API hardware decoding, PipeWire HDMI audio, and full USB/Bluetooth controller & rumble support.",
+  "logo": "https://upload.wikimedia.org/wikipedia/commons/8/83/Steam_icon_logo.svg",
+  "brand": "#66c0f4",
+  "tags": ["Gaming", "Low-Latency Stream", "Controller Ready"],
+  "type": "flatpak",
+  "files": [],
+  "flatpak": {
+    "appId": "com.valvesoftware.SteamLink",
+    "overrides": [
+      "--socket=x11",
+      "--socket=pulseaudio",
+      "--filesystem=xdg-run/pipewire-0",
+      "--device=all"
+    ]
+  },
+  "homeApp": {
+    "id": "plugin_steam_link",
+    "name": "Steam Link",
+    "brand": "#66c0f4",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/8/83/Steam_icon_logo.svg"
+  }
+}
