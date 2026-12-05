@@ -44,7 +44,7 @@ async function onBoot({ pluginDir, execCmd }) {
     try {
         const travelRouter = require(path.join(pluginDir, 'travel-router.js'));
         const cfg = travelRouter.loadConfig();
-        if (!cfg || !cfg.autoStartOnBoot) return;
+        if (!cfg) return;
 
         const st = await travelRouter.getRouterStatus();
         if (st && st.running) {
@@ -58,6 +58,14 @@ async function onBoot({ pluginDir, execCmd }) {
             return;
         }
 
+        // Always bring up the LAN Wi-Fi hotspot on boot (if configured) so phones can control the TV even without WAN/VPN
+        const hasLanConfigured = Boolean(cfg.lanInterface && (!/^wl/i.test(cfg.lanInterface) || (cfg.wifiPassword && cfg.wifiPassword.length >= 8)));
+        if (hasLanConfigured && !(st && st.lanUp)) {
+            await travelRouter.startLanOnly(cfg).catch(() => {});
+        }
+
+        if (!cfg.autoStartOnBoot) return;
+
         // Wait up to 18s after cold boot for WAN interface to receive an IPv4 address
         if (cfg.wanInterface) {
             for (let i = 0; i < 12; i++) {
@@ -69,7 +77,7 @@ async function onBoot({ pluginDir, execCmd }) {
 
         const res = await travelRouter.startRouter(cfg);
         if (!res.ok) {
-            console.warn('Travel Router auto-start on boot failed:', res.message);
+            console.warn('Travel Router auto-start VPN on boot failed (LAN hotspot remains active):', res.message);
         }
     } catch (e) {
         console.warn('Travel Router boot hook skipped:', e.message);

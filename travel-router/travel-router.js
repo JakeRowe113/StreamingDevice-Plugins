@@ -501,6 +501,86 @@ async function runPrivilegedHelper(args, onLog = null) {
     return runStreaming('sudo', ['-n', HELPER_SCRIPT, ...args], onLog, 60000);
 }
 
+async function startLanOnly(cfgInput = null, onLog = null) {
+    const log = (m) => { if (typeof onLog === 'function') onLog(m); };
+    const cfg = cfgInput ? saveConfig(cfgInput) : loadConfig();
+
+    if (!cfg.lanInterface) {
+        return { ok: false, message: 'Please select a LAN interface.' };
+    }
+    if (cfg.wanInterface && cfg.wanInterface === cfg.lanInterface) {
+        return { ok: false, message: 'WAN and LAN must use two different network interfaces.' };
+    }
+
+    const ifaces = await listNetworkInterfaces();
+    const lanObj = ifaces.find(i => i.name === cfg.lanInterface);
+    const lanType = lanObj ? lanObj.type : (/^wl/i.test(cfg.lanInterface) ? 'wifi' : 'ethernet');
+
+    if (lanType === 'wifi') {
+        if (!cfg.ssid || !cfg.ssid.trim()) {
+            return { ok: false, message: 'Please enter a Wi-Fi SSID name.' };
+        }
+        if (!cfg.wifiPassword || cfg.wifiPassword.length < 8) {
+            return { ok: false, message: 'Wi-Fi WPA2 password must be at least 8 characters long.' };
+        }
+    }
+
+    ensureDirs();
+    const runtimePayload = {
+        wanInterface: cfg.wanInterface || '',
+        lanInterface: cfg.lanInterface,
+        lanType,
+        ssid: (cfg.ssid || 'Rowe-Travel-VPN').trim(),
+        wifiPassword: cfg.wifiPassword || '',
+        band: cfg.band === 'a' ? 'a' : 'bg',
+        killSwitch: cfg.killSwitch !== false
+    };
+    fs.writeFileSync(RUNTIME_CFG_FILE, JSON.stringify(runtimePayload, null, 2), { mode: 0o600 });
+
+    const res = await runPrivilegedHelper(['start-lan', RUNTIME_CFG_FILE], log);
+    try { fs.unlinkSync(RUNTIME_CFG_FILE); } catch (e) {}
+
+    if (!res.ok) {
+        return {
+            ok: false,
+            message: (res.stderr || res.stdout || 'Failed to start LAN hotspot.').trim()
+        };
+    }
+
+    writeHostNetworkState(true, {
+        wanIface: cfg.wanInterface || '',
+        lanIface: cfg.lanInterface,
+        lanIp: '10.42.0.1',
+        lanSsid: (cfg.ssid || 'Rowe-Travel-VPN').trim(),
+        vpnIface: ''
+    });
+    await notifyHostNetworkChanged();
+    return { ok: true, lanUp: true, message: 'LAN hotspot is active.' };
+}
+
+async function stopVpnOnly(onLog = null) {
+    const log = (m) => { if (typeof onLog === 'function') onLog(m); };
+    const cfg = loadConfig();
+    const res = await runPrivilegedHelper(['stop-vpn'], log);
+    if (!res.ok) {
+        return { ok: false, message: (res.stderr || res.stdout || 'Failed to disconnect VPN.').trim() };
+    }
+    const st = await getRouterStatus();
+    if (st && st.lanUp) {
+        writeHostNetworkState(true, {
+            wanIface: cfg.wanInterface || '',
+            lanIface: st.activeLanDev || cfg.lanInterface || '',
+            lanIp: st.lanGateway || '10.42.0.1',
+            lanSsid: (cfg.ssid || 'Rowe-Travel-VPN').trim(),
+            vpnIface: ''
+        });
+    } else {
+        writeHostNetworkState(false);
+    }
+    await notifyHostNetworkChanged();
+    return { ok: true, message: 'VPN disconnected. LAN Wi-Fi remains active.' };
+}
+
 async function startRouter(cfgInput = null, onLog = null) {
     const log = (m) => { if (typeof onLog === 'function') onLog(m); };
     const cfg = cfgInput ? saveConfig(cfgInput) : loadConfig();
@@ -572,15 +652,28 @@ async function startRouter(cfgInput = null, onLog = null) {
 
     if (!res.ok) {
         const errText = (res.stderr || res.stdout || '').trim();
+        const stAfter = await getRouterStatus();
+        if (stAfter && stAfter.lanUp) {
+            writeHostNetworkState(true, {
+                wanIface: cfg.wanInterface,
+                lanIface: stAfter.activeLanDev || cfg.lanInterface,
+                lanIp: stAfter.lanGateway || '10.42.0.1',
+                lanSsid: (cfg.ssid || 'Rowe-Travel-VPN').trim(),
+                vpnIface: ''
+            });
+            await notifyHostNetworkChanged();
+        }
         if (/sudo: a password is required/i.test(errText)) {
             return {
                 ok: false,
+                lanUp: Boolean(stAfter && stAfter.lanUp),
                 message: `Sudoers permission needed once: sudo sh -c 'echo "$(whoami) ALL=(root) NOPASSWD: ${HELPER_SCRIPT}" > /etc/sudoers.d/streaming-travel-router'`
             };
         }
         return {
             ok: false,
-            message: errText.split('\n').slice(-2).join(' ') || 'Failed to start Travel Router.'
+            lanUp: Boolean(stAfter && stAfter.lanUp),
+            message: errText.split('\n').slice(-2).join(' ') || 'Failed to start PIA VPN.'
         };
     }
 
@@ -593,7 +686,19 @@ async function startRouter(cfgInput = null, onLog = null) {
     });
     await notifyHostNetworkChanged();
 
-    return { ok: true, message: 'Travel Router is online, stealth-locked on WAN, and tunneling all LAN traffic through PIA VPN.' };
+    return { ok: true, lanUp: true, message: 'Travel Router is online, stealth-locked on WAN, and tunneling all LAN traffic through PIA VPN.' };
+}
+
+async function restartRouter(cfgInput = null, onLog = null, options = {}) {
+    const log = (m) => { if (typeof onLog === 'function') onLog(m); };
+    const cfg = cfgInput ? saveConfig(cfgInput) : loadConfig();
+    const shouldConnectVpn = options.connectVpn !== false;
+    log('Restarting Travel Router with updated interfaces...');
+    await runPrivilegedHelper(['stop'], log);
+    if (shouldConnectVpn) {
+        return await startRouter(cfg, log);
+    }
+    return await startLanOnly(cfg, log);
 }
 
 async function stopRouter(onLog = null) {
@@ -647,7 +752,10 @@ module.exports = {
     isValidMac,
     generateRandomMac,
     runPrivilegedHelper,
+    startLanOnly,
+    stopVpnOnly,
     startRouter,
+    restartRouter,
     stopRouter,
     removeLocalData
 };

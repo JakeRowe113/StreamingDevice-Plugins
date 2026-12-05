@@ -2,7 +2,7 @@
   "id": "travel-router",
   "name": "Travel Router (PIA VPN)",
   "category": "Networking & Security",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "author": "Rowe Network",
   "description": "Turn your device into a secure mini travel router with PIA VPN, WAN stealth lockdown, scan-to-join Wi-Fi QR code, hotel captive portal login helper, and WAN MAC cloning.",
   "svgIcon": "router",

@@ -166,12 +166,114 @@ stop_lan() {
     nmcli connection delete "${CONN_NAME}" >/dev/null 2>&1 || true
 }
 
+bring_up_lan_and_firewall() {
+    local wan_if="$1"
+    local lan_if="$2"
+    local lan_type="$3"
+    local ssid="$4"
+    local wifi_pass="$5"
+    local wifi_band="$6"
+    local kill_switch="$7"
+
+    sysctl -w net.ipv4.ip_forward=1 >/dev/null
+
+    stop_lan
+    nmcli device set "${lan_if}" managed yes >/dev/null 2>&1 || true
+    nmcli device disconnect "${lan_if}" >/dev/null 2>&1 || true
+
+    if [[ "${lan_type}" == "wifi" ]]; then
+        if [[ "${#wifi_pass}" -lt 8 ]]; then
+            echo "Wi-Fi password must be at least 8 characters." >&2
+            return 1
+        fi
+        rfkill unblock wifi >/dev/null 2>&1 || true
+        nmcli radio wifi on >/dev/null 2>&1 || true
+        echo "Starting Wi-Fi Access Point '${ssid}' on ${lan_if}..."
+        nmcli connection add type wifi ifname "${lan_if}" con-name "${CONN_NAME}" autoconnect no ssid "${ssid}" \
+            802-11-wireless.mode ap \
+            802-11-wireless.band "${wifi_band}" \
+            ipv4.method shared \
+            ipv4.addresses 10.42.0.1/24 \
+            ipv6.method ignore \
+            wifi-sec.key-mgmt wpa-psk \
+            wifi-sec.proto rsn \
+            wifi-sec.pairwise ccmp \
+            wifi-sec.group ccmp \
+            wifi-sec.psk "${wifi_pass}" >/dev/null
+    else
+        echo "Starting shared DHCP LAN server on Ethernet interface ${lan_if}..."
+        nmcli connection add type ethernet ifname "${lan_if}" con-name "${CONN_NAME}" autoconnect no \
+            ipv4.method shared \
+            ipv4.addresses 10.42.0.1/24 \
+            ipv6.method ignore >/dev/null
+    fi
+
+    if ! nmcli connection up "${CONN_NAME}" >/dev/null 2>&1; then
+        stop_lan
+        echo "Failed to start LAN network on ${lan_if}. Ensure ${lan_if} supports AP/shared mode." >&2
+        return 1
+    fi
+
+    # Apply Kill Switch & NAT rules (blocking LAN->WAN leaks whenever tun_pia0 is down)
+    iptables -N TR_FORWARD 2>/dev/null || iptables -F TR_FORWARD
+    iptables -C FORWARD -j TR_FORWARD 2>/dev/null || iptables -I FORWARD 1 -j TR_FORWARD
+    iptables -A TR_FORWARD -i tun_pia0 -o "${lan_if}" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+    iptables -A TR_FORWARD -i "${lan_if}" -o tun_pia0 -j ACCEPT
+    if [[ "${kill_switch}" == "1" ]]; then
+        iptables -A TR_FORWARD -i "${lan_if}" ! -o tun_pia0 -j REJECT --reject-with icmp-net-prohibited
+    fi
+
+    iptables -t nat -N TR_NAT 2>/dev/null || iptables -t nat -F TR_NAT
+    iptables -t nat -C POSTROUTING -j TR_NAT 2>/dev/null || iptables -t nat -I POSTROUTING 1 -j TR_NAT
+    iptables -t nat -A TR_NAT -o tun_pia0 -j MASQUERADE
+
+    # Engage WAN stealth lockdown immediately (LAN & loopback remain fully reachable for Phone Remote)
+    apply_wan_stealth_firewall "${wan_if}" "tun_pia0"
+}
+
 case "${ACTION}" in
     install-deps)
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -y
         apt-get install -y --no-install-recommends openvpn iptables dnsmasq-base curl unzip jq ca-certificates
         echo "Dependencies installed."
+        ;;
+
+    start-lan)
+        CFG_JSON="${2:-}"
+        if [[ -z "${CFG_JSON}" || ! -f "${CFG_JSON}" ]]; then
+            echo "Missing config file path" >&2
+            exit 1
+        fi
+        WAN_IF="$(jq -r '.wanInterface // empty' "${CFG_JSON}")"
+        LAN_IF="$(jq -r '.lanInterface // empty' "${CFG_JSON}")"
+        LAN_TYPE="$(jq -r '.lanType // "wifi"' "${CFG_JSON}")"
+        SSID="$(jq -r '.ssid // "Rowe-Travel-VPN"' "${CFG_JSON}")"
+        WIFI_PASS="$(jq -r '.wifiPassword // empty' "${CFG_JSON}")"
+        WIFI_BAND="$(jq -r '.band // "bg"' "${CFG_JSON}")"
+        KILL_SWITCH="$(jq -r 'if .killSwitch == false then "0" else "1" end' "${CFG_JSON}")"
+
+        if [[ -z "${LAN_IF}" ]]; then
+            echo "LAN interface must be selected." >&2
+            exit 1
+        fi
+        if [[ -n "${WAN_IF}" && "${WAN_IF}" == "${LAN_IF}" ]]; then
+            echo "WAN and LAN must use two different network interfaces." >&2
+            exit 1
+        fi
+
+        bring_up_lan_and_firewall "${WAN_IF}" "${LAN_IF}" "${LAN_TYPE}" "${SSID}" "${WIFI_PASS}" "${WIFI_BAND}" "${KILL_SWITCH}"
+        cat > "${STATE_FILE}" <<EOF
+WAN_IF=${WAN_IF}
+LAN_IF=${LAN_IF}
+LAN_TYPE=${LAN_TYPE}
+SSID=${SSID}
+KILL_SWITCH=${KILL_SWITCH}
+WAN_STEALTH=1
+VPN_UP=0
+STARTED_AT=$(date -Iseconds)
+EOF
+        echo "LAN Wi-Fi hotspot '${SSID}' is active on ${LAN_IF} (Phone Remote ready)."
         ;;
 
     start)
@@ -201,29 +303,28 @@ case "${ACTION}" in
             echo "WAN and LAN must use two different network interfaces." >&2
             exit 1
         fi
-        if [[ ! -f "${OVPN_FILE}" ]]; then
-            echo "Selected PIA OpenVPN profile not found: ${OVPN_FILE}" >&2
-            exit 1
-        fi
-        if [[ ! -f "${AUTH_FILE}" ]]; then
-            echo "PIA credentials file missing." >&2
-            exit 1
-        fi
 
-        # Clean any previous session first
-        cleanup_firewall
+        # Clean previous OpenVPN process (keep/refresh LAN hotspot so phone stays reachable!)
         stop_openvpn
-        stop_lan
-
-        echo "Enabling IPv4 packet forwarding..."
-        sysctl -w net.ipv4.ip_forward=1 >/dev/null
 
         # 0. Apply optional WAN MAC spoofing/cloning before starting VPN
         if [[ "${WAN_MAC_MODE}" != "default" ]]; then
             apply_wan_mac "${WAN_IF}" "${WAN_MAC_MODE}" "${WAN_CUSTOM_MAC}"
         fi
 
-        # 1. Start Private Internet Access OpenVPN Tunnel FIRST so WAN has internet & DNS
+        # 1. Bring up LAN Wi-Fi Hotspot + Kill Switch + WAN Stealth FIRST so phones can ALWAYS control the TV
+        bring_up_lan_and_firewall "${WAN_IF}" "${LAN_IF}" "${LAN_TYPE}" "${SSID}" "${WIFI_PASS}" "${WIFI_BAND}" "${KILL_SWITCH}"
+
+        if [[ ! -f "${OVPN_FILE}" ]]; then
+            echo "LAN is active, but selected PIA OpenVPN profile was not found: ${OVPN_FILE}" >&2
+            exit 2
+        fi
+        if [[ ! -f "${AUTH_FILE}" ]]; then
+            echo "LAN is active, but PIA credentials file is missing." >&2
+            exit 2
+        fi
+
+        # 2. Start Private Internet Access OpenVPN Tunnel
         echo "Connecting to Private Internet Access VPN..."
         rm -f "${LOG_FILE}"
         touch "${LOG_FILE}"
@@ -262,69 +363,21 @@ case "${ACTION}" in
         if [[ "${TUN_READY}" -ne 1 ]]; then
             ERR_TAIL="$(tail -n 6 "${LOG_FILE}" 2>/dev/null || echo 'OpenVPN failed to connect')"
             stop_openvpn
-            echo "PIA VPN connection failed: ${ERR_TAIL}" >&2
-            exit 1
+            # Keep LAN Wi-Fi + Kill Switch + WAN Stealth UP so Phone Remote stays accessible!
+            cat > "${STATE_FILE}" <<EOF
+WAN_IF=${WAN_IF}
+LAN_IF=${LAN_IF}
+LAN_TYPE=${LAN_TYPE}
+SSID=${SSID}
+KILL_SWITCH=${KILL_SWITCH}
+WAN_STEALTH=1
+VPN_UP=0
+STARTED_AT=$(date -Iseconds)
+EOF
+            echo "PIA VPN connection failed (LAN Wi-Fi remains active): ${ERR_TAIL}" >&2
+            exit 2
         fi
         echo "PIA VPN tunnel (tun_pia0) is UP!"
-
-        # 2. Configure LAN Hotspot (Wi-Fi AP) or Shared Wired LAN via NetworkManager
-        nmcli device set "${LAN_IF}" managed yes >/dev/null 2>&1 || true
-        nmcli device disconnect "${LAN_IF}" >/dev/null 2>&1 || true
-
-        if [[ "${LAN_TYPE}" == "wifi" ]]; then
-            if [[ "${#WIFI_PASS}" -lt 8 ]]; then
-                stop_openvpn
-                echo "Wi-Fi password must be at least 8 characters." >&2
-                exit 1
-            fi
-            rfkill unblock wifi >/dev/null 2>&1 || true
-            nmcli radio wifi on >/dev/null 2>&1 || true
-            echo "Starting Wi-Fi Access Point '${SSID}' on ${LAN_IF}..."
-            nmcli connection add type wifi ifname "${LAN_IF}" con-name "${CONN_NAME}" autoconnect no ssid "${SSID}" \
-                802-11-wireless.mode ap \
-                802-11-wireless.band "${WIFI_BAND}" \
-                ipv4.method shared \
-                ipv4.addresses 10.42.0.1/24 \
-                ipv6.method ignore \
-                wifi-sec.key-mgmt wpa-psk \
-                wifi-sec.proto rsn \
-                wifi-sec.pairwise ccmp \
-                wifi-sec.group ccmp \
-                wifi-sec.psk "${WIFI_PASS}" >/dev/null
-        else
-            echo "Starting shared DHCP LAN server on Ethernet interface ${LAN_IF}..."
-            nmcli connection add type ethernet ifname "${LAN_IF}" con-name "${CONN_NAME}" autoconnect no \
-                ipv4.method shared \
-                ipv4.addresses 10.42.0.1/24 \
-                ipv6.method ignore >/dev/null
-        fi
-
-        if ! nmcli connection up "${CONN_NAME}" >/dev/null 2>&1; then
-            stop_lan
-            stop_openvpn
-            echo "Failed to start LAN network on ${LAN_IF}. Ensure ${LAN_IF} supports AP/shared mode." >&2
-            exit 1
-        fi
-
-        # 3. Apply NAT Masquerade & VPN Kill-Switch Firewall Rules (inserted at top of FORWARD)
-        echo "Applying PIA VPN NAT routing & Kill Switch on ${LAN_IF} -> tun_pia0..."
-        iptables -N TR_FORWARD 2>/dev/null || iptables -F TR_FORWARD
-        iptables -C FORWARD -j TR_FORWARD 2>/dev/null || iptables -I FORWARD 1 -j TR_FORWARD
-
-        iptables -A TR_FORWARD -i tun_pia0 -o "${LAN_IF}" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-        iptables -A TR_FORWARD -i "${LAN_IF}" -o tun_pia0 -j ACCEPT
-        if [[ "${KILL_SWITCH}" == "1" ]]; then
-            # Block LAN clients from ever forwarding directly out WAN_IF or any non-VPN interface
-            iptables -A TR_FORWARD -i "${LAN_IF}" ! -o tun_pia0 -j REJECT --reject-with icmp-net-prohibited
-        fi
-
-        iptables -t nat -N TR_NAT 2>/dev/null || iptables -t nat -F TR_NAT
-        iptables -t nat -C POSTROUTING -j TR_NAT 2>/dev/null || iptables -t nat -I POSTROUTING 1 -j TR_NAT
-        iptables -t nat -A TR_NAT -o tun_pia0 -j MASQUERADE
-
-        # 4. Drop all unsolicited inbound traffic on WAN & VPN interfaces (stealth lockdown)
-        echo "Engaging WAN stealth lockdown on ${WAN_IF} and tun_pia0..."
-        apply_wan_stealth_firewall "${WAN_IF}" "tun_pia0"
 
         cat > "${STATE_FILE}" <<EOF
 WAN_IF=${WAN_IF}
@@ -333,9 +386,16 @@ LAN_TYPE=${LAN_TYPE}
 SSID=${SSID}
 KILL_SWITCH=${KILL_SWITCH}
 WAN_STEALTH=1
+VPN_UP=1
 STARTED_AT=$(date -Iseconds)
 EOF
         echo "Travel Router is active! Device is stealth-locked on WAN and all LAN traffic is tunneled through PIA VPN."
+        ;;
+
+    stop-vpn)
+        echo "Disconnecting PIA VPN (keeping LAN Wi-Fi hotspot active)..."
+        stop_openvpn
+        echo "VPN disconnected. LAN hotspot remains active."
         ;;
 
     apply-wan-mac)

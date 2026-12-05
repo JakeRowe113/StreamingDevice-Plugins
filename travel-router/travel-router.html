@@ -613,9 +613,9 @@
             <div class="row">
                 <div class="row-info">
                     <span class="row-label">WAN Interface</span>
-                    <span class="row-sub">Upstream hotel Wi-Fi or Ethernet</span>
+                    <span class="row-sub">Upstream hotel Wi-Fi or Ethernet (restarts router when changed)</span>
                 </div>
-                <select id="wan-select" class="custom-select" aria-label="WAN Interface" onchange="onFormChanged()">
+                <select id="wan-select" class="custom-select" aria-label="WAN Interface" onchange="onInterfaceChanged('wan')">
                     <option value="">Scanning...</option>
                 </select>
             </div>
@@ -625,7 +625,7 @@
                     <span class="row-label">LAN Interface</span>
                     <span class="row-sub" id="lan-mode-hint">Wi-Fi hotspot or wired Ethernet LAN</span>
                 </div>
-                <select id="lan-select" class="custom-select" aria-label="LAN Interface" onchange="onLanInterfaceChanged()">
+                <select id="lan-select" class="custom-select" aria-label="LAN Interface" onchange="onInterfaceChanged('lan')">
                     <option value="">Scanning...</option>
                 </select>
             </div>
@@ -696,6 +696,7 @@
                     <button type="button" class="btn btn-mini" onclick="refreshInterfaces()">Refresh Interfaces</button>
                     <button type="button" class="btn btn-mini" onclick="refreshPiaRegions(true)">Update Regions</button>
                     <button type="button" class="btn btn-mini" onclick="checkVpnExitIp()">Verify VPN IP</button>
+                    <button type="button" class="btn btn-mini btn-danger" id="btn-stop-all" onclick="stopAllRouterServices()" style="display: none;">Disable Hotspot</button>
                 </div>
             </div>
 
@@ -728,6 +729,7 @@
         let isInitializing = true;
         let isBusy = false;
         let routerRunning = false;
+        let lanRunning = false;
         let liveLogs = [];
         let detectedPortalUrl = '';
         let lastQrPayload = '';
@@ -963,27 +965,103 @@
             }
         }
 
+        async function onInterfaceChanged(which) {
+            if (which === 'lan') onLanInterfaceChanged(true);
+            onFormChanged();
+            if (isInitializing || isBusy) return;
+            if (!routerRunning && !lanRunning) return;
+
+            const cfg = readFormValues();
+            if (!cfg.wanInterface || !cfg.lanInterface || cfg.wanInterface === cfg.lanInterface) {
+                if (window.ControllerManager) {
+                    window.ControllerManager.showToast('Invalid Interfaces', 'WAN and LAN must use two different interfaces.');
+                }
+                return;
+            }
+            await restartServiceForInterfaceChange(cfg);
+        }
+
+        async function restartServiceForInterfaceChange(cfg) {
+            if (isBusy) return;
+            const btn = document.getElementById('btn-toggle-router');
+            const pill = document.getElementById('router-status-pill');
+            const pillText = document.getElementById('router-status-text');
+            const shouldConnectVpn = routerRunning;
+
+            isBusy = true;
+            if (btn) btn.disabled = true;
+            pill.className = 'status-pill warn';
+            pillText.innerText = 'Restarting...';
+            liveLogs = [];
+            appendLog(`Interface changed (WAN: ${cfg.wanInterface}, LAN: ${cfg.lanInterface}) — restarting Travel Router...`);
+            if (window.ControllerManager) {
+                window.ControllerManager.showToast('Restarting Travel Router', `Applying WAN ${cfg.wanInterface} / LAN ${cfg.lanInterface}...`);
+            }
+
+            const res = await travelRouter.restartRouter(cfg, appendLog, { connectVpn: shouldConnectVpn });
+            if (!res.ok) {
+                appendLog(`ERROR: ${res.message}`);
+                toggleAdvancedDrawer(true);
+                if (window.ControllerManager) {
+                    window.ControllerManager.showToast(res.lanUp ? 'LAN Active · VPN Failed' : 'Restart Failed', res.message);
+                }
+            } else if (window.ControllerManager) {
+                window.ControllerManager.showToast('Travel Router Restarted', shouldConnectVpn ? 'VPN & LAN active on new interfaces.' : 'LAN hotspot restarted on new interface.');
+            }
+
+            if (btn) btn.disabled = false;
+            isBusy = false;
+            await refreshStatus();
+            if (routerRunning) checkVpnExitIp();
+            else checkHotelPortal();
+        }
+
+        async function stopAllRouterServices() {
+            if (isBusy) return;
+            isBusy = true;
+            const btn = document.getElementById('btn-toggle-router');
+            if (btn) btn.disabled = true;
+            appendLog('Stopping VPN and LAN hotspot completely...');
+            const res = await travelRouter.stopRouter(appendLog);
+            if (!res.ok) {
+                await showThemedAlert({ title: 'Stop Error', message: res.message });
+            } else if (window.ControllerManager) {
+                window.ControllerManager.showToast('Hotspot Disabled', 'Travel Router LAN & VPN stopped.');
+            }
+            if (btn) btn.disabled = false;
+            isBusy = false;
+            await refreshStatus();
+            checkHotelPortal();
+        }
+
         async function refreshStatus() {
             if (isBusy) return;
             const st = await travelRouter.getRouterStatus();
             routerRunning = st.running;
+            lanRunning = st.lanUp;
 
             const pill = document.getElementById('router-status-pill');
             const pillText = document.getElementById('router-status-text');
             const btn = document.getElementById('btn-toggle-router');
+            const stopAllBtn = document.getElementById('btn-stop-all');
             const hero = document.getElementById('active-hero');
             const clientsCard = document.getElementById('clients-card');
 
             if (st.running) {
                 pill.className = 'status-pill online';
                 pillText.innerText = 'Protected';
-                btn.innerText = 'Stop';
+                btn.innerText = 'Disconnect VPN';
                 btn.className = 'btn btn-danger';
-            } else if (st.tunUp || st.lanUp) {
+            } else if (st.lanUp) {
                 pill.className = 'status-pill warn';
-                pillText.innerText = st.tunUp ? 'VPN Up · LAN Off' : 'VPN Reconnecting';
-                btn.innerText = 'Stop';
-                btn.className = 'btn btn-danger';
+                pillText.innerText = detectedPortalUrl ? 'LAN Ready · Hotel Login' : 'LAN Ready · VPN Off';
+                btn.innerText = 'Connect VPN';
+                btn.className = 'btn btn-primary';
+            } else if (st.tunUp) {
+                pill.className = 'status-pill warn';
+                pillText.innerText = 'VPN Up · LAN Off';
+                btn.innerText = 'Start';
+                btn.className = 'btn btn-primary';
             } else {
                 pill.className = 'status-pill';
                 pillText.innerText = detectedPortalUrl ? 'Hotel Login Needed' : 'Stopped';
@@ -991,6 +1069,8 @@
                 btn.innerText = 'Start';
                 btn.className = 'btn btn-primary';
             }
+
+            if (stopAllBtn) stopAllBtn.style.display = (st.lanUp || st.tunUp) ? 'inline-flex' : 'none';
 
             const active = st.running || st.lanUp;
             if (hero) hero.classList.toggle('visible', active);
@@ -1049,26 +1129,29 @@
 
             if (routerRunning) {
                 pill.className = 'status-pill warn';
-                pillText.innerText = 'Stopping...';
-                appendLog('Stopping Travel Router...');
-                const res = await travelRouter.stopRouter(appendLog);
+                pillText.innerText = 'Disconnecting VPN...';
+                appendLog('Disconnecting PIA VPN (keeping LAN Wi-Fi active)...');
+                const res = await travelRouter.stopVpnOnly(appendLog);
                 if (!res.ok) {
                     toggleAdvancedDrawer(true);
-                    await showThemedAlert({ title: 'Stop Error', message: res.message });
+                    await showThemedAlert({ title: 'Disconnect Error', message: res.message });
                 } else if (window.ControllerManager) {
-                    window.ControllerManager.showToast('Travel Router Stopped', 'Hotspot and VPN disconnected.');
+                    window.ControllerManager.showToast('VPN Disconnected', 'LAN Wi-Fi & Phone Remote remain active.');
                 }
             } else {
                 const cfg = readFormValues();
                 pill.className = 'status-pill warn';
-                pillText.innerText = 'Connecting...';
+                pillText.innerText = 'Connecting VPN...';
                 liveLogs = [];
                 appendLog(`Starting Travel Router (${cfg.piaRegion})...`);
                 const res = await travelRouter.startRouter(cfg, appendLog);
                 if (!res.ok) {
                     appendLog(`ERROR: ${res.message}`);
                     toggleAdvancedDrawer(true);
-                    await showThemedAlert({ title: 'Could Not Start', message: res.message });
+                    await showThemedAlert({
+                        title: res.lanUp ? 'LAN Active · VPN Failed' : 'Could Not Start',
+                        message: res.message
+                    });
                 } else if (window.ControllerManager) {
                     window.ControllerManager.showToast('Travel Router Active', 'VPN & WAN stealth protection enabled.');
                 }
