@@ -29,14 +29,17 @@
     </script>
     <style>
         :root {
-            --bg-color: #000000;
-            --panel-bg: #141414;
-            --panel-border: #26262c;
-            --text-color: #ffffff;
-            --text-muted: #8e8e96;
-            --accent-color: #ffd700;
-            --success-color: #2ed573;
-            --danger-color: #ff4757;
+            --bg-color: #0a0a0c;
+            --card-bg: #131317;
+            --surface-bg: #18181c;
+            --border-subtle: rgba(255, 255, 255, 0.06);
+            --border-strong: rgba(255, 255, 255, 0.14);
+            --text-color: #f4f4f5;
+            --text-muted: #71717a;
+            --accent-color: #ffffff;
+            --success-color: #4ade80;
+            --warn-color: #fbbf24;
+            --danger-color: #f87171;
         }
 
         * { box-sizing: border-box; }
@@ -46,10 +49,11 @@
             padding: 0;
             background: var(--bg-color);
             color: var(--text-color);
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             min-height: 100vh;
             user-select: none;
             -webkit-user-select: none;
+            -webkit-font-smoothing: antialiased;
         }
 
         header {
@@ -59,11 +63,11 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 20px 48px;
-            background: rgba(10, 10, 12, 0.92);
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
-            border-bottom: 1px solid #202026;
+            padding: 18px 40px;
+            background: rgba(10, 10, 12, 0.88);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border-bottom: 1px solid var(--border-subtle);
             gap: 20px;
             flex-wrap: wrap;
         }
@@ -71,120 +75,128 @@
         .header-left {
             display: flex;
             align-items: center;
-            gap: 18px;
+            gap: 16px;
         }
 
         .home-btn {
-            width: 44px;
-            height: 44px;
-            border-radius: 12px;
-            background: #1c1c22;
-            border: 1px solid #2e2e36;
-            color: #fff;
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border-subtle);
+            color: #d4d4d8;
             display: flex;
             align-items: center;
             justify-content: center;
             text-decoration: none;
-            transition: all 0.18s ease;
+            transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
         }
-        .home-btn:hover {
-            border-color: var(--accent-color);
-            color: var(--accent-color);
+        .home-btn:hover,
+        .home-btn.gp-focused {
+            background: rgba(255, 255, 255, 0.1);
+            border-color: var(--border-strong);
+            color: #ffffff;
         }
         .home-btn svg {
-            width: 20px;
-            height: 20px;
+            width: 18px;
+            height: 18px;
             stroke: currentColor;
             fill: none;
-            stroke-width: 2;
+            stroke-width: 1.9;
             stroke-linecap: round;
             stroke-linejoin: round;
         }
 
         .page-title-wrap h1 {
             margin: 0;
-            font-size: 1.45rem;
-            font-weight: 700;
-            letter-spacing: -0.01em;
+            font-size: 1.3rem;
+            font-weight: 600;
+            letter-spacing: -0.02em;
+            color: #ffffff;
         }
         .page-title-wrap span {
-            font-size: 0.86rem;
+            font-size: 0.82rem;
             color: var(--text-muted);
         }
 
         .header-right {
             display: flex;
             align-items: center;
-            gap: 14px;
+            gap: 12px;
             flex-wrap: wrap;
         }
 
         .status-pill {
-            padding: 8px 16px;
+            padding: 6px 13px;
             border-radius: 999px;
-            font-size: 0.88rem;
-            font-weight: 700;
-            background: rgba(255, 255, 255, 0.08);
-            color: #bbb;
+            font-size: 0.78rem;
+            font-weight: 600;
+            letter-spacing: 0.01em;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border-subtle);
+            color: #a1a1aa;
             display: inline-flex;
             align-items: center;
-            gap: 8px;
+            gap: 7px;
         }
         .status-pill.online {
-            background: rgba(46, 213, 115, 0.16);
+            background: rgba(74, 222, 128, 0.12);
             color: var(--success-color);
-            border: 1px solid rgba(46, 213, 115, 0.35);
+            border-color: rgba(74, 222, 128, 0.28);
         }
         .status-pill.starting {
-            background: rgba(255, 215, 0, 0.16);
-            color: var(--accent-color);
-            border: 1px solid rgba(255, 215, 0, 0.35);
+            background: rgba(251, 191, 36, 0.12);
+            color: var(--warn-color);
+            border-color: rgba(251, 191, 36, 0.28);
         }
         .status-dot {
-            width: 9px;
-            height: 9px;
+            width: 7px;
+            height: 7px;
             border-radius: 50%;
             background: currentColor;
         }
 
         .container {
-            max-width: 1120px;
+            max-width: 960px;
             margin: 0 auto;
-            padding: 28px 48px 90px;
+            padding: 28px 40px 80px;
             display: flex;
             flex-direction: column;
-            gap: 22px;
+            gap: 18px;
         }
 
         .metrics-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-            gap: 18px;
+            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+            gap: 14px;
         }
 
         .card {
-            background: var(--panel-bg);
-            border: 1px solid var(--panel-border);
-            border-radius: 18px;
-            padding: 22px 26px;
+            background: var(--card-bg);
+            border: 1px solid var(--border-subtle);
+            border-radius: 14px;
+            padding: 20px 22px;
             display: flex;
             flex-direction: column;
-            gap: 16px;
+            gap: 12px;
         }
 
         .card-title {
             margin: 0;
-            font-size: 1.12rem;
-            font-weight: 700;
-            color: var(--accent-color);
+            font-size: 0.96rem;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            color: #ffffff;
             display: flex;
             justify-content: space-between;
             align-items: center;
             gap: 12px;
+            padding-bottom: 6px;
+            border-bottom: 1px solid var(--border-subtle);
         }
 
         .metric-label {
-            font-size: 0.84rem;
+            font-size: 0.72rem;
             color: var(--text-muted);
             text-transform: uppercase;
             letter-spacing: 0.06em;
@@ -192,57 +204,66 @@
         }
 
         .metric-value {
-            font-size: 1.35rem;
-            font-weight: 700;
-            color: #fff;
+            font-size: 1.15rem;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            color: #ffffff;
+            word-break: break-word;
         }
 
         .metric-sub {
-            font-size: 0.88rem;
+            font-size: 0.8rem;
             color: var(--text-muted);
+            line-height: 1.4;
         }
 
         .row {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            gap: 18px;
+            gap: 16px;
             padding: 10px 0;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.04);
             flex-wrap: wrap;
         }
-        .row:last-child { border-bottom: none; }
+        .row:last-child { border-bottom: none; padding-bottom: 2px; }
 
         .row-info {
             display: flex;
             flex-direction: column;
-            gap: 4px;
+            gap: 3px;
             flex: 1;
             min-width: 220px;
         }
         .row-label {
-            font-size: 1rem;
-            font-weight: 600;
-            color: #fff;
+            font-size: 0.92rem;
+            font-weight: 500;
+            color: #f4f4f5;
         }
         .row-sub {
-            font-size: 0.85rem;
+            font-size: 0.8rem;
             color: var(--text-muted);
+            line-height: 1.4;
         }
 
         .custom-select, .text-input {
-            background: #1e1e24;
-            border: 1px solid #32323c;
-            color: #fff;
-            padding: 11px 15px;
-            border-radius: 11px;
-            font-size: 0.96rem;
-            min-width: 260px;
+            background: var(--surface-bg);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: #f4f4f5;
+            padding: 9px 13px;
+            border-radius: 10px;
+            font-size: 0.88rem;
+            font-family: inherit;
+            min-width: 240px;
             outline: none;
-            transition: border-color 0.16s ease;
+            transition: border-color 0.16s ease, background 0.16s ease;
         }
-        .custom-select:focus, .text-input:focus {
-            border-color: var(--accent-color);
+        .custom-select:focus,
+        .text-input:focus,
+        .custom-select.gp-focused,
+        .text-input.gp-focused {
+            border-color: #ffffff;
+            background: rgba(255, 255, 255, 0.08);
         }
 
         .input-group {
@@ -253,52 +274,66 @@
         }
 
         .btn {
-            background: #23232a;
-            border: 1px solid #353540;
-            color: #fff;
-            padding: 11px 22px;
-            border-radius: 12px;
-            font-size: 0.96rem;
-            font-weight: 700;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            color: #f4f4f5;
+            padding: 9px 16px;
+            border-radius: 10px;
+            font-size: 0.86rem;
+            font-weight: 500;
+            font-family: inherit;
             cursor: pointer;
-            transition: all 0.16s ease;
+            transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
             display: inline-flex;
             align-items: center;
-            gap: 8px;
+            gap: 7px;
         }
-        .btn:hover:not(:disabled) {
-            background: #2e2e38;
-            border-color: #555;
+        .btn:hover:not(:disabled),
+        .btn.gp-focused {
+            background: rgba(255, 255, 255, 0.12);
+            border-color: rgba(255, 255, 255, 0.28);
+            color: #ffffff;
         }
         .btn:disabled {
-            opacity: 0.5;
+            opacity: 0.45;
             cursor: not-allowed;
         }
         .btn-primary {
-            background: var(--accent-color);
-            border-color: var(--accent-color);
-            color: #000;
+            background: #ffffff;
+            border-color: #ffffff;
+            color: #09090b;
+            font-weight: 600;
         }
-        .btn-primary:hover:not(:disabled) {
-            background: #ffe142;
-            border-color: #ffe142;
+        .btn-primary:hover:not(:disabled),
+        .btn-primary.gp-focused {
+            background: #e4e4e7;
+            border-color: #e4e4e7;
+            color: #09090b;
         }
         .btn-danger {
-            background: var(--danger-color);
-            border-color: var(--danger-color);
-            color: #fff;
+            background: rgba(248, 113, 113, 0.14);
+            border-color: rgba(248, 113, 113, 0.35);
+            color: #fca5a5;
+            font-weight: 600;
+        }
+        .btn-danger:hover:not(:disabled),
+        .btn-danger.gp-focused {
+            background: rgba(248, 113, 113, 0.24);
+            border-color: #f87171;
+            color: #ffffff;
         }
         .btn-mini {
-            padding: 8px 14px;
-            font-size: 0.85rem;
-            border-radius: 9px;
+            padding: 6px 12px;
+            font-size: 0.8rem;
+            border-radius: 8px;
         }
 
         .toggle-switch {
             position: relative;
             display: inline-block;
-            width: 52px;
-            height: 28px;
+            width: 42px;
+            height: 24px;
+            flex-shrink: 0;
         }
         .toggle-switch input {
             opacity: 0;
@@ -309,27 +344,29 @@
             position: absolute;
             cursor: pointer;
             inset: 0;
-            background-color: #2c2c34;
-            transition: 0.25s;
-            border-radius: 28px;
+            background-color: #27272a;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            transition: background-color 0.2s ease, border-color 0.2s ease;
+            border-radius: 999px;
         }
         .toggle-slider:before {
             position: absolute;
             content: "";
-            height: 20px;
-            width: 20px;
-            left: 4px;
-            bottom: 4px;
-            background-color: white;
-            transition: 0.25s;
+            height: 18px;
+            width: 18px;
+            left: 2px;
+            bottom: 2px;
+            background-color: #d4d4d8;
+            transition: transform 0.2s ease, background-color 0.2s ease;
             border-radius: 50%;
         }
         input:checked + .toggle-slider {
-            background-color: var(--accent-color);
+            background-color: #ffffff;
+            border-color: #ffffff;
         }
         input:checked + .toggle-slider:before {
-            transform: translateX(24px);
-            background-color: #000;
+            transform: translateX(18px);
+            background-color: #09090b;
         }
 
         .client-item {
@@ -337,25 +374,25 @@
             justify-content: space-between;
             align-items: center;
             padding: 10px 14px;
-            background: #1b1b21;
-            border: 1px solid #282832;
-            border-radius: 11px;
-            font-size: 0.92rem;
+            background: var(--surface-bg);
+            border: 1px solid var(--border-subtle);
+            border-radius: 10px;
+            font-size: 0.86rem;
         }
 
         .log-box {
             margin: 0;
-            padding: 14px;
-            background: #0b0b0e;
-            border: 1px solid #24242c;
-            border-radius: 12px;
-            color: #bdbdc7;
-            font-family: monospace;
-            font-size: 0.82rem;
+            padding: 12px 14px;
+            background: #050507;
+            border: 1px solid var(--border-subtle);
+            border-radius: 10px;
+            color: #a1a1aa;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.78rem;
             max-height: 190px;
             overflow-y: auto;
             white-space: pre-wrap;
-            line-height: 1.45;
+            line-height: 1.5;
         }
     </style>
 </head>
@@ -402,6 +439,12 @@
                 <span class="metric-label">Connected Devices</span>
                 <div class="metric-value" id="clients-count-val">0 Clients</div>
                 <div class="metric-sub" id="clients-sub">Devices protected by PIA VPN</div>
+            </div>
+
+            <div class="card">
+                <span class="metric-label">WAN Isolation</span>
+                <div class="metric-value" id="wan-stealth-val">Standby</div>
+                <div class="metric-sub" id="wan-stealth-sub">Drops unsolicited inbound WAN traffic when active</div>
             </div>
         </div>
 
@@ -749,6 +792,20 @@
             } else {
                 lanVal.innerText = 'Inactive';
                 lanSub.innerText = 'Gateway: 10.42.0.1/24 • Kill Switch Ready';
+            }
+
+            const stealthVal = document.getElementById('wan-stealth-val');
+            const stealthSub = document.getElementById('wan-stealth-sub');
+            if (stealthVal && stealthSub) {
+                if (st.running || st.lanUp) {
+                    stealthVal.innerText = 'Stealth Active';
+                    stealthVal.style.color = 'var(--success-color)';
+                    stealthSub.innerText = `Inbound WAN (${st.config.wanInterface || 'uplink'}) dropped • Remote LAN-only`;
+                } else {
+                    stealthVal.innerText = 'Standby';
+                    stealthVal.style.color = '#ffffff';
+                    stealthSub.innerText = 'Drops unsolicited inbound WAN traffic when active';
+                }
             }
 
             document.getElementById('clients-count-val').innerText = `${st.clients.length} Client${st.clients.length === 1 ? '' : 's'}`;

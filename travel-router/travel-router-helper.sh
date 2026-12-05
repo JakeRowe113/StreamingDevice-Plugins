@@ -16,7 +16,59 @@ LOG_FILE="/tmp/streaming-travel-router-ovpn.log"
 STATE_FILE="/run/streaming-travel-router.state"
 CONN_NAME="streaming-travel-lan"
 
+cleanup_wan_input_for_cmd() {
+    local cmd="$1"
+    command -v "${cmd}" >/dev/null 2>&1 || return 0
+    local rules
+    rules="$("${cmd}" -S INPUT 2>/dev/null | grep -E " -j TR_WAN_INPUT(\s|$)" || true)"
+    if [[ -n "${rules}" ]]; then
+        while IFS= read -r rule; do
+            [[ -z "${rule}" ]] && continue
+            local del_rule="${rule/-A INPUT/-D INPUT}"
+            # shellcheck disable=SC2086
+            "${cmd}" ${del_rule} >/dev/null 2>&1 || true
+        done <<< "${rules}"
+    fi
+    "${cmd}" -F TR_WAN_INPUT 2>/dev/null || true
+    "${cmd}" -X TR_WAN_INPUT 2>/dev/null || true
+}
+
+apply_wan_stealth_firewall() {
+    local wan_if="$1"
+    local vpn_if="${2:-tun_pia0}"
+
+    cleanup_wan_input_for_cmd iptables
+    cleanup_wan_input_for_cmd ip6tables
+
+    if command -v iptables >/dev/null 2>&1; then
+        iptables -N TR_WAN_INPUT 2>/dev/null || iptables -F TR_WAN_INPUT
+        iptables -A TR_WAN_INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+        iptables -A TR_WAN_INPUT -p udp --sport 67 --dport 68 -j ACCEPT
+        iptables -A TR_WAN_INPUT -j DROP
+
+        [[ -n "${wan_if}" && "${wan_if}" != "lo" ]] && iptables -I INPUT 1 -i "${wan_if}" -j TR_WAN_INPUT
+        [[ -n "${vpn_if}" && "${vpn_if}" != "lo" ]] && iptables -I INPUT 1 -i "${vpn_if}" -j TR_WAN_INPUT
+    fi
+
+    if command -v ip6tables >/dev/null 2>&1; then
+        ip6tables -N TR_WAN_INPUT 2>/dev/null || ip6tables -F TR_WAN_INPUT
+        ip6tables -A TR_WAN_INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+        ip6tables -A TR_WAN_INPUT -p icmpv6 --icmpv6-type 133 -j ACCEPT
+        ip6tables -A TR_WAN_INPUT -p icmpv6 --icmpv6-type 134 -j ACCEPT
+        ip6tables -A TR_WAN_INPUT -p icmpv6 --icmpv6-type 135 -j ACCEPT
+        ip6tables -A TR_WAN_INPUT -p icmpv6 --icmpv6-type 136 -j ACCEPT
+        ip6tables -A TR_WAN_INPUT -p udp --sport 547 --dport 546 -j ACCEPT
+        ip6tables -A TR_WAN_INPUT -j DROP
+
+        [[ -n "${wan_if}" && "${wan_if}" != "lo" ]] && ip6tables -I INPUT 1 -i "${wan_if}" -j TR_WAN_INPUT
+        [[ -n "${vpn_if}" && "${vpn_if}" != "lo" ]] && ip6tables -I INPUT 1 -i "${vpn_if}" -j TR_WAN_INPUT
+    fi
+}
+
 cleanup_firewall() {
+    cleanup_wan_input_for_cmd iptables
+    cleanup_wan_input_for_cmd ip6tables
+
     iptables -D FORWARD -j TR_FORWARD 2>/dev/null || true
     iptables -F TR_FORWARD 2>/dev/null || true
     iptables -X TR_FORWARD 2>/dev/null || true
@@ -52,7 +104,7 @@ case "${ACTION}" in
     install-deps)
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -y
-        apt-get install -y --no-install-recommends openvpn iptables dnsmasq-base curl unzip ca-certificates
+        apt-get install -y --no-install-recommends openvpn iptables dnsmasq-base curl unzip jq ca-certificates
         echo "Dependencies installed."
         ;;
 
@@ -197,15 +249,20 @@ case "${ACTION}" in
         iptables -t nat -C POSTROUTING -j TR_NAT 2>/dev/null || iptables -t nat -I POSTROUTING 1 -j TR_NAT
         iptables -t nat -A TR_NAT -o tun_pia0 -j MASQUERADE
 
+        # 4. Drop all unsolicited inbound traffic on WAN & VPN interfaces (stealth lockdown)
+        echo "Engaging WAN stealth lockdown on ${WAN_IF} and tun_pia0..."
+        apply_wan_stealth_firewall "${WAN_IF}" "tun_pia0"
+
         cat > "${STATE_FILE}" <<EOF
 WAN_IF=${WAN_IF}
 LAN_IF=${LAN_IF}
 LAN_TYPE=${LAN_TYPE}
 SSID=${SSID}
 KILL_SWITCH=${KILL_SWITCH}
+WAN_STEALTH=1
 STARTED_AT=$(date -Iseconds)
 EOF
-        echo "Travel Router is active! All traffic on ${LAN_IF} is tunneled through PIA VPN."
+        echo "Travel Router is active! Device is stealth-locked on WAN and all LAN traffic is tunneled through PIA VPN."
         ;;
 
     stop)

@@ -47,7 +47,16 @@ async function onBoot({ pluginDir, execCmd }) {
         if (!cfg || !cfg.autoStartOnBoot) return;
 
         const st = await travelRouter.getRouterStatus();
-        if (st && st.running) return;
+        if (st && st.running) {
+            travelRouter.writeHostNetworkState(true, {
+                wanIface: cfg.wanInterface,
+                lanIface: st.activeLanDev || cfg.lanInterface,
+                lanIp: st.lanGateway || '10.42.0.1',
+                lanSsid: cfg.ssid,
+                vpnIface: 'tun_pia0'
+            });
+            return;
+        }
 
         // Wait up to 18s after cold boot for WAN interface to receive an IPv4 address
         if (cfg.wanInterface) {
@@ -67,4 +76,14 @@ async function onBoot({ pluginDir, execCmd }) {
     }
 }
 
-module.exports = { onInstall, onUninstall, onBoot };
+async function getNetworkState({ pluginDir }) {
+    try {
+        const travelRouter = require(path.join(pluginDir, 'travel-router.js'));
+        if (typeof travelRouter.getNetworkState === 'function') {
+            return await travelRouter.getNetworkState();
+        }
+    } catch (e) {}
+    return null;
+}
+
+module.exports = { onInstall, onUninstall, onBoot, getNetworkState };

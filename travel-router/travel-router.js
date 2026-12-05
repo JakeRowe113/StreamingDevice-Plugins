@@ -10,6 +10,7 @@ const path = require('path');
 const { execFile, spawn } = require('child_process');
 
 const CONFIG_ROOT = path.join(os.homedir(), '.config', 'streaming-device');
+const HOST_NETWORK_STATE_FILE = path.join(CONFIG_ROOT, 'network-state.json');
 const TR_DIR = path.join(CONFIG_ROOT, 'travel-router');
 const OVPN_DIR = path.join(TR_DIR, 'ovpn');
 const CONFIG_FILE = path.join(TR_DIR, 'config.json');
@@ -36,6 +37,59 @@ function ensureDirs() {
     if (!fs.existsSync(CONFIG_ROOT)) fs.mkdirSync(CONFIG_ROOT, { recursive: true, mode: 0o700 });
     if (!fs.existsSync(TR_DIR)) fs.mkdirSync(TR_DIR, { recursive: true, mode: 0o700 });
     if (!fs.existsSync(OVPN_DIR)) fs.mkdirSync(OVPN_DIR, { recursive: true, mode: 0o700 });
+}
+
+function writeHostNetworkState(active, details = {}) {
+    ensureDirs();
+    const cfg = loadConfig();
+    const lanIface = details.lanIface || cfg.lanInterface || '';
+    const wanIface = details.wanIface || cfg.wanInterface || '';
+    const payload = {
+        pluginId: 'travel-router',
+        pluginName: 'Travel Router',
+        active: Boolean(active),
+        isolateWan: Boolean(active),
+        wanIface: active ? wanIface : '',
+        lanIface: active ? lanIface : '',
+        lanIp: active ? (details.lanIp || '10.42.0.1') : '',
+        lanSsid: active ? (details.lanSsid || cfg.ssid || 'Rowe-Travel-VPN') : '',
+        vpnIface: active ? (details.vpnIface || 'tun_pia0') : '',
+        protectedWifiIfaces: active && lanIface ? [lanIface] : [],
+        updatedAt: new Date().toISOString()
+    };
+    try {
+        const tmp = `${HOST_NETWORK_STATE_FILE}.tmp.${process.pid}`;
+        fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
+        fs.renameSync(tmp, HOST_NETWORK_STATE_FILE);
+    } catch (e) {}
+    return payload;
+}
+
+async function notifyHostNetworkChanged() {
+    if (typeof process !== 'undefined' && process.type === 'renderer') {
+        try {
+            const { ipcRenderer } = require('electron');
+            await ipcRenderer.invoke('notify-network-state-changed');
+        } catch (e) {}
+    }
+}
+
+async function getNetworkState() {
+    const st = await getRouterStatus();
+    const active = Boolean(st.running || st.lanUp);
+    const lanIface = st.activeLanDev || st.config.lanInterface || '';
+    return {
+        pluginId: 'travel-router',
+        pluginName: 'Travel Router',
+        active,
+        isolateWan: active,
+        wanIface: active ? (st.config.wanInterface || '') : '',
+        lanIface: active ? lanIface : '',
+        lanIp: active ? (st.lanGateway || '10.42.0.1') : '',
+        lanSsid: active ? (st.config.ssid || 'Rowe-Travel-VPN') : '',
+        vpnIface: st.tunUp ? 'tun_pia0' : '',
+        protectedWifiIfaces: active && lanIface ? [lanIface] : []
+    };
 }
 
 function loadConfig() {
@@ -462,7 +516,16 @@ async function startRouter(cfgInput = null, onLog = null) {
         };
     }
 
-    return { ok: true, message: 'Travel Router is online and tunneling all traffic through PIA VPN.' };
+    writeHostNetworkState(true, {
+        wanIface: cfg.wanInterface,
+        lanIface: cfg.lanInterface,
+        lanIp: '10.42.0.1',
+        lanSsid: (cfg.ssid || 'Rowe-Travel-VPN').trim(),
+        vpnIface: 'tun_pia0'
+    });
+    await notifyHostNetworkChanged();
+
+    return { ok: true, message: 'Travel Router is online, stealth-locked on WAN, and tunneling all LAN traffic through PIA VPN.' };
 }
 
 async function stopRouter(onLog = null) {
@@ -474,6 +537,8 @@ async function stopRouter(onLog = null) {
             message: (res.stderr || res.stdout || 'Failed to stop Travel Router.').trim()
         };
     }
+    writeHostNetworkState(false);
+    await notifyHostNetworkChanged();
     return { ok: true, message: 'Travel Router stopped.' };
 }
 
@@ -483,14 +548,25 @@ function removeLocalData() {
             fs.rmSync(TR_DIR, { recursive: true, force: true });
         }
     } catch (e) {}
+    try {
+        if (fs.existsSync(HOST_NETWORK_STATE_FILE)) {
+            const parsed = JSON.parse(fs.readFileSync(HOST_NETWORK_STATE_FILE, 'utf8'));
+            if (parsed && parsed.pluginId === 'travel-router') {
+                fs.unlinkSync(HOST_NETWORK_STATE_FILE);
+            }
+        }
+    } catch (e) {}
 }
 
 module.exports = {
     TR_DIR,
     OVPN_DIR,
     HELPER_SCRIPT,
+    HOST_NETWORK_STATE_FILE,
     loadConfig,
     saveConfig,
+    writeHostNetworkState,
+    getNetworkState,
     hasPiaProfilesSync,
     downloadPiaProfiles,
     listPiaRegions,
