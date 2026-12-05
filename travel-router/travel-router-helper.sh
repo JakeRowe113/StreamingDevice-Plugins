@@ -11,10 +11,16 @@
 set -euo pipefail
 
 ACTION="${1:-status}"
-PID_FILE="/run/streaming-travel-router-ovpn.pid"
-LOG_FILE="/tmp/streaming-travel-router-ovpn.log"
-STATE_FILE="/run/streaming-travel-router.state"
+RUN_DIR="/run/streaming-travel-router"
+PID_FILE="${RUN_DIR}/ovpn.pid"
+LOG_FILE="${RUN_DIR}/ovpn.log"
+STATE_FILE="${RUN_DIR}/state"
 CONN_NAME="streaming-travel-lan"
+PIA_DNS_IP="10.0.0.243"
+
+mkdir -p "${RUN_DIR}"
+chown root:root "${RUN_DIR}" 2>/dev/null || true
+chmod 0755 "${RUN_DIR}" 2>/dev/null || true
 
 apply_wan_mac() {
     local wan_if="$1"
@@ -131,9 +137,37 @@ apply_wan_stealth_firewall() {
     fi
 }
 
+cleanup_dns_redirect() {
+    iptables -t nat -D PREROUTING -j TR_DNS 2>/dev/null || true
+    iptables -t nat -F TR_DNS 2>/dev/null || true
+    iptables -t nat -X TR_DNS 2>/dev/null || true
+}
+
+apply_dns_leak_protection() {
+    local lan_if="$1"
+    [[ -z "${lan_if}" ]] && return 0
+    cleanup_dns_redirect
+    if command -v iptables >/dev/null 2>&1; then
+        iptables -t nat -N TR_DNS 2>/dev/null || iptables -t nat -F TR_DNS
+        iptables -t nat -C PREROUTING -j TR_DNS 2>/dev/null || iptables -t nat -I PREROUTING 1 -j TR_DNS
+        # Force all LAN client DNS queries (UDP & TCP 53) through PIA's internal VPN DNS
+        iptables -t nat -A TR_DNS -i "${lan_if}" -p udp --dport 53 -j DNAT --to-destination "${PIA_DNS_IP}:53"
+        iptables -t nat -A TR_DNS -i "${lan_if}" -p tcp --dport 53 -j DNAT --to-destination "${PIA_DNS_IP}:53"
+    fi
+}
+
+cleanup_ipv6_forward_block() {
+    command -v ip6tables >/dev/null 2>&1 || return 0
+    ip6tables -D FORWARD -j TR_FORWARD6 2>/dev/null || true
+    ip6tables -F TR_FORWARD6 2>/dev/null || true
+    ip6tables -X TR_FORWARD6 2>/dev/null || true
+}
+
 cleanup_firewall() {
     cleanup_wan_input_for_cmd iptables
     cleanup_wan_input_for_cmd ip6tables
+    cleanup_dns_redirect
+    cleanup_ipv6_forward_block
 
     iptables -D FORWARD -j TR_FORWARD 2>/dev/null || true
     iptables -F TR_FORWARD 2>/dev/null || true
@@ -226,6 +260,14 @@ bring_up_lan_and_firewall() {
     iptables -t nat -N TR_NAT 2>/dev/null || iptables -t nat -F TR_NAT
     iptables -t nat -C POSTROUTING -j TR_NAT 2>/dev/null || iptables -t nat -I POSTROUTING 1 -j TR_NAT
     iptables -t nat -A TR_NAT -o tun_pia0 -j MASQUERADE
+
+    # Block IPv6 forwarding from LAN to prevent IPv6 leaks around IPv4 VPN tunnel
+    sysctl -w net.ipv6.conf.all.forwarding=0 >/dev/null 2>&1 || true
+    if command -v ip6tables >/dev/null 2>&1; then
+        ip6tables -N TR_FORWARD6 2>/dev/null || ip6tables -F TR_FORWARD6
+        ip6tables -C FORWARD -j TR_FORWARD6 2>/dev/null || ip6tables -I FORWARD 1 -j TR_FORWARD6
+        ip6tables -A TR_FORWARD6 -i "${lan_if}" -j DROP
+    fi
 
     # Engage WAN stealth lockdown immediately (LAN & loopback remain fully reachable for Phone Remote)
     apply_wan_stealth_firewall "${wan_if}" "tun_pia0"
@@ -378,6 +420,8 @@ EOF
             exit 2
         fi
         echo "PIA VPN tunnel (tun_pia0) is UP!"
+        echo "Enabling DNS leak protection (forcing LAN DNS through PIA ${PIA_DNS_IP})..."
+        apply_dns_leak_protection "${LAN_IF}"
 
         cat > "${STATE_FILE}" <<EOF
 WAN_IF=${WAN_IF}
@@ -394,6 +438,7 @@ EOF
 
     stop-vpn)
         echo "Disconnecting PIA VPN (keeping LAN Wi-Fi hotspot active)..."
+        cleanup_dns_redirect
         stop_openvpn
         echo "VPN disconnected. LAN hotspot remains active."
         ;;

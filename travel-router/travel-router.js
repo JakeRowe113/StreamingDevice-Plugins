@@ -17,7 +17,7 @@ const CONFIG_FILE = path.join(TR_DIR, 'config.json');
 const AUTH_FILE = path.join(TR_DIR, 'pia-auth.txt');
 const RUNTIME_CFG_FILE = path.join(TR_DIR, 'runtime-start.json');
 const HELPER_SCRIPT = path.join(__dirname, 'travel-router-helper.sh');
-const OVPN_LOG_FILE = '/tmp/streaming-travel-router-ovpn.log';
+const OVPN_LOG_FILE = '/run/streaming-travel-router/ovpn.log';
 const PIA_OVPN_ZIP_URL = 'https://www.privateinternetaccess.com/openvpn/openvpn.zip';
 
 const DEFAULT_CONFIG = {
@@ -649,6 +649,8 @@ async function startRouter(cfgInput = null, onLog = null) {
 
     const res = await runPrivilegedHelper(['start', RUNTIME_CFG_FILE], log);
     try { fs.unlinkSync(RUNTIME_CFG_FILE); } catch (e) {}
+    // OpenVPN runs with --auth-nocache and reads credentials only at startup; wipe temp auth file immediately
+    try { fs.unlinkSync(AUTH_FILE); } catch (e) {}
 
     if (!res.ok) {
         const errText = (res.stderr || res.stdout || '').trim();
