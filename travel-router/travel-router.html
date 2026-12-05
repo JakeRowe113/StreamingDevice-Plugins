@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Travel Router — PIA Secure Network</title>
+    <title>Travel Router</title>
     <script>
         (function() {
             const params = new URLSearchParams(window.location.search);
@@ -36,7 +36,6 @@
             --border-strong: rgba(255, 255, 255, 0.14);
             --text-color: #f4f4f5;
             --text-muted: #71717a;
-            --accent-color: #ffffff;
             --success-color: #4ade80;
             --warn-color: #fbbf24;
             --danger-color: #f87171;
@@ -75,12 +74,12 @@
         .header-left {
             display: flex;
             align-items: center;
-            gap: 16px;
+            gap: 14px;
         }
 
         .home-btn {
-            width: 40px;
-            height: 40px;
+            width: 38px;
+            height: 38px;
             border-radius: 10px;
             background: rgba(255, 255, 255, 0.05);
             border: 1px solid var(--border-subtle);
@@ -89,11 +88,11 @@
             align-items: center;
             justify-content: center;
             text-decoration: none;
-            transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+            transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
         }
         .home-btn:hover,
         .home-btn.gp-focused {
-            background: rgba(255, 255, 255, 0.1);
+            background: rgba(255, 255, 255, 0.12);
             border-color: var(--border-strong);
             color: #ffffff;
         }
@@ -107,16 +106,12 @@
             stroke-linejoin: round;
         }
 
-        .page-title-wrap h1 {
+        .page-title {
             margin: 0;
-            font-size: 1.3rem;
+            font-size: 1.25rem;
             font-weight: 600;
             letter-spacing: -0.02em;
             color: #ffffff;
-        }
-        .page-title-wrap span {
-            font-size: 0.82rem;
-            color: var(--text-muted);
         }
 
         .header-right {
@@ -131,7 +126,6 @@
             border-radius: 999px;
             font-size: 0.78rem;
             font-weight: 600;
-            letter-spacing: 0.01em;
             background: rgba(255, 255, 255, 0.05);
             border: 1px solid var(--border-subtle);
             color: #a1a1aa;
@@ -144,7 +138,7 @@
             color: var(--success-color);
             border-color: rgba(74, 222, 128, 0.28);
         }
-        .status-pill.starting {
+        .status-pill.warn {
             background: rgba(251, 191, 36, 0.12);
             color: var(--warn-color);
             border-color: rgba(251, 191, 36, 0.28);
@@ -157,64 +151,136 @@
         }
 
         .container {
-            max-width: 960px;
+            max-width: 860px;
             margin: 0 auto;
-            padding: 28px 40px 80px;
+            padding: 26px 40px 80px;
             display: flex;
             flex-direction: column;
-            gap: 18px;
-        }
-
-        .metrics-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-            gap: 14px;
+            gap: 16px;
         }
 
         .card {
             background: var(--card-bg);
             border: 1px solid var(--border-subtle);
             border-radius: 14px;
-            padding: 20px 22px;
+            padding: 18px 22px;
             display: flex;
             flex-direction: column;
-            gap: 12px;
+            gap: 10px;
         }
 
-        .card-title {
-            margin: 0;
-            font-size: 0.96rem;
-            font-weight: 600;
-            letter-spacing: -0.01em;
-            color: #ffffff;
+        .card-header {
             display: flex;
             justify-content: space-between;
             align-items: center;
             gap: 12px;
-            padding-bottom: 6px;
+            padding-bottom: 8px;
             border-bottom: 1px solid var(--border-subtle);
         }
 
-        .metric-label {
-            font-size: 0.72rem;
-            color: var(--text-muted);
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            font-weight: 600;
-        }
-
-        .metric-value {
-            font-size: 1.15rem;
+        .card-title {
+            margin: 0;
+            font-size: 0.94rem;
             font-weight: 600;
             letter-spacing: -0.01em;
             color: #ffffff;
-            word-break: break-word;
         }
 
-        .metric-sub {
+        /* Hotel Captive Portal Banner */
+        .portal-banner {
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 16px 20px;
+            border-radius: 14px;
+            background: rgba(251, 191, 36, 0.08);
+            border: 1px solid rgba(251, 191, 36, 0.28);
+            flex-wrap: wrap;
+        }
+        .portal-banner.visible { display: flex; }
+        .portal-banner-title {
+            font-size: 0.94rem;
+            font-weight: 600;
+            color: var(--warn-color);
+        }
+        .portal-banner-sub {
             font-size: 0.8rem;
+            color: #d4d4d8;
+            margin-top: 2px;
+        }
+
+        /* Active Connection + QR Hero Card */
+        .active-hero {
+            display: none;
+            align-items: center;
+            gap: 24px;
+            padding: 20px 22px;
+            background: linear-gradient(135deg, rgba(74, 222, 128, 0.07) 0%, rgba(19, 19, 23, 1) 60%);
+            border: 1px solid rgba(74, 222, 128, 0.22);
+            border-radius: 14px;
+            flex-wrap: wrap;
+        }
+        .active-hero.visible { display: flex; }
+
+        .qr-frame {
+            width: 126px;
+            height: 126px;
+            border-radius: 12px;
+            background: #ffffff;
+            padding: 7px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        .qr-frame svg {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        .hero-details {
+            flex: 1;
+            min-width: 220px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .hero-top {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .hero-ssid {
+            font-size: 1.25rem;
+            font-weight: 600;
+            letter-spacing: -0.02em;
+            color: #ffffff;
+        }
+        .hero-meta-grid {
+            display: flex;
+            gap: 24px;
+            flex-wrap: wrap;
+        }
+        .hero-meta-item {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .hero-meta-label {
+            font-size: 0.72rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
             color: var(--text-muted);
-            line-height: 1.4;
+            font-weight: 600;
+        }
+        .hero-meta-val {
+            font-size: 0.9rem;
+            font-weight: 500;
+            color: #e4e4e7;
         }
 
         .row {
@@ -222,28 +288,27 @@
             justify-content: space-between;
             align-items: center;
             gap: 16px;
-            padding: 10px 0;
+            padding: 8px 0;
             border-bottom: 1px solid rgba(255, 255, 255, 0.04);
             flex-wrap: wrap;
         }
-        .row:last-child { border-bottom: none; padding-bottom: 2px; }
+        .row:last-child { border-bottom: none; padding-bottom: 0; }
 
         .row-info {
             display: flex;
             flex-direction: column;
-            gap: 3px;
+            gap: 2px;
             flex: 1;
-            min-width: 220px;
+            min-width: 180px;
         }
         .row-label {
-            font-size: 0.92rem;
+            font-size: 0.9rem;
             font-weight: 500;
             color: #f4f4f5;
         }
         .row-sub {
-            font-size: 0.8rem;
+            font-size: 0.78rem;
             color: var(--text-muted);
-            line-height: 1.4;
         }
 
         .custom-select, .text-input {
@@ -254,9 +319,9 @@
             border-radius: 10px;
             font-size: 0.88rem;
             font-family: inherit;
-            min-width: 240px;
+            min-width: 230px;
             outline: none;
-            transition: border-color 0.16s ease, background 0.16s ease;
+            transition: border-color 0.15s ease, background 0.15s ease;
         }
         .custom-select:focus,
         .text-input:focus,
@@ -335,11 +400,7 @@
             height: 24px;
             flex-shrink: 0;
         }
-        .toggle-switch input {
-            opacity: 0;
-            width: 0;
-            height: 0;
-        }
+        .toggle-switch input { opacity: 0; width: 0; height: 0; }
         .toggle-slider {
             position: absolute;
             cursor: pointer;
@@ -373,23 +434,48 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 10px 14px;
+            padding: 9px 13px;
             background: var(--surface-bg);
             border: 1px solid var(--border-subtle);
             border-radius: 10px;
-            font-size: 0.86rem;
+            font-size: 0.85rem;
         }
 
+        /* Collapsible Advanced Drawer */
+        .advanced-toggle-btn {
+            width: 100%;
+            justify-content: space-between;
+            background: var(--card-bg);
+            border: 1px solid var(--border-subtle);
+            border-radius: 14px;
+            padding: 15px 22px;
+            font-size: 0.92rem;
+            font-weight: 600;
+            color: #d4d4d8;
+        }
+        .advanced-toggle-btn:hover,
+        .advanced-toggle-btn.gp-focused {
+            background: #18181d;
+            border-color: var(--border-strong);
+            color: #ffffff;
+        }
+        .advanced-body {
+            display: none;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .advanced-body.open { display: flex; }
+
         .log-box {
-            margin: 0;
+            margin: 6px 0 0 0;
             padding: 12px 14px;
             background: #050507;
             border: 1px solid var(--border-subtle);
             border-radius: 10px;
             color: #a1a1aa;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-            font-size: 0.78rem;
-            max-height: 190px;
+            font-size: 0.76rem;
+            max-height: 170px;
             overflow-y: auto;
             white-space: pre-wrap;
             line-height: 1.5;
@@ -402,127 +488,89 @@
             <a href="index.html" id="home-nav-link" class="home-btn" title="Back to Home" aria-label="Back to Home">
                 <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
             </a>
-            <img src="https://resources.jakerowe.me/logos/rowe/logo-white.png" alt="Rowe" style="height: 28px; width: auto;">
-            <div class="page-title-wrap">
-                <h1>Travel Router</h1>
-                <span>Private Internet Access VPN Hotspot &amp; Secure LAN</span>
-            </div>
+            <img src="https://resources.jakerowe.me/logos/rowe/logo-white.png" alt="Rowe" style="height: 24px; width: auto; opacity: 0.9;">
+            <h1 class="page-title">Travel Router</h1>
         </div>
         <div class="header-right">
             <span class="status-pill" id="router-status-pill">
                 <span class="status-dot"></span>
                 <span id="router-status-text">Checking...</span>
             </span>
-            <button class="btn btn-primary" id="btn-toggle-router" onclick="toggleTravelRouter()">Start Travel Router</button>
+            <button class="btn btn-primary" id="btn-toggle-router" onclick="toggleTravelRouter()">Start</button>
         </div>
     </header>
 
     <div class="container">
-        <!-- LIVE TELEMETRY GRID -->
-        <div class="metrics-grid">
-            <div class="card">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <span class="metric-label">PIA VPN Tunnel</span>
-                    <button class="btn btn-mini" onclick="checkVpnExitIp()">Verify IP</button>
+        <!-- HOTEL CAPTIVE PORTAL BANNER (only shown when portal login is detected) -->
+        <div class="portal-banner" id="portal-banner">
+            <div>
+                <div class="portal-banner-title">Hotel Wi-Fi Sign-In Required</div>
+                <div class="portal-banner-sub">Complete the hotel login page first so the VPN tunnel can connect.</div>
+            </div>
+            <button type="button" class="btn btn-primary btn-mini" onclick="openHotelPortalLogin()">Open Login Page</button>
+        </div>
+
+        <!-- ACTIVE CONNECTION + SCAN-TO-JOIN QR HERO (shown when running) -->
+        <div class="active-hero" id="active-hero">
+            <div class="qr-frame" id="wifi-qr-box" title="Scan to join Wi-Fi"></div>
+            <div class="hero-details">
+                <div class="hero-top">
+                    <span class="hero-ssid" id="hero-ssid">Rowe-Travel-VPN</span>
+                    <span class="status-pill online">
+                        <span class="status-dot"></span>
+                        WAN Stealth
+                    </span>
                 </div>
-                <div class="metric-value" id="vpn-ip-val">Disconnected</div>
-                <div class="metric-sub" id="vpn-loc-sub">Tunnel interface: tun_pia0</div>
-            </div>
-
-            <div class="card">
-                <span class="metric-label">Private LAN Network</span>
-                <div class="metric-value" id="lan-net-val">Inactive</div>
-                <div class="metric-sub" id="lan-net-sub">Gateway: 10.42.0.1/24 • Kill Switch Ready</div>
-            </div>
-
-            <div class="card">
-                <span class="metric-label">Connected Devices</span>
-                <div class="metric-value" id="clients-count-val">0 Clients</div>
-                <div class="metric-sub" id="clients-sub">Devices protected by PIA VPN</div>
-            </div>
-
-            <div class="card">
-                <span class="metric-label">WAN Isolation</span>
-                <div class="metric-value" id="wan-stealth-val">Standby</div>
-                <div class="metric-sub" id="wan-stealth-sub">Drops unsolicited inbound WAN traffic when active</div>
+                <div class="hero-meta-grid">
+                    <div class="hero-meta-item">
+                        <span class="hero-meta-label">VPN Exit</span>
+                        <span class="hero-meta-val" id="hero-vpn-ip">Connecting...</span>
+                    </div>
+                    <div class="hero-meta-item">
+                        <span class="hero-meta-label">Devices</span>
+                        <span class="hero-meta-val" id="hero-clients-count">0 connected</span>
+                    </div>
+                </div>
+                <div class="row-sub" id="hero-qr-hint">Point your phone camera at the QR code to join this Wi-Fi.</div>
             </div>
         </div>
 
-        <!-- CARD 1: INTERFACE ROUTING -->
-        <div class="card">
-            <div class="card-title">
-                <span>1. Network Interfaces (WAN &rarr; PIA VPN &rarr; LAN)</span>
-                <button class="btn btn-mini" onclick="refreshInterfaces()">Refresh Interfaces</button>
-            </div>
-
-            <div class="row">
-                <div class="row-info">
-                    <span class="row-label">WAN Interface (Upstream Internet)</span>
-                    <span class="row-sub">The port or Wi-Fi adapter connected to hotel / upstream internet</span>
-                </div>
-                <select id="wan-select" class="custom-select" aria-label="WAN Interface" onchange="onFormChanged()">
-                    <option value="">Scanning interfaces...</option>
-                </select>
-            </div>
-
-            <div class="row">
-                <div class="row-info">
-                    <span class="row-label">LAN Interface (Private Secure Network)</span>
-                    <span class="row-sub" id="lan-mode-hint">Choose a Wi-Fi adapter to broadcast a Hotspot, or Ethernet to share wired VPN</span>
-                </div>
-                <select id="lan-select" class="custom-select" aria-label="LAN Interface" onchange="onLanInterfaceChanged()">
-                    <option value="">Scanning interfaces...</option>
-                </select>
-            </div>
-        </div>
-
-        <!-- CARD 2: WI-FI HOTSPOT SSID & PASSWORD -->
+        <!-- HOTSPOT SETTINGS -->
         <div class="card" id="wifi-ap-card">
-            <h2 class="card-title">2. Secure Wi-Fi Hotspot (SSID &amp; Password)</h2>
+            <div class="card-header">
+                <h2 class="card-title">Wi-Fi Hotspot</h2>
+            </div>
 
             <div class="row">
                 <div class="row-info">
-                    <span class="row-label">Network Name (SSID)</span>
-                    <span class="row-sub">Wireless network name your phones, laptops, and tablets will join</span>
+                    <span class="row-label">Network Name</span>
+                    <span class="row-sub">SSID broadcast to your devices</span>
                 </div>
                 <input type="text" id="ssid-input" class="text-input" placeholder="Rowe-Travel-VPN" maxlength="32" onchange="onFormChanged()">
             </div>
 
             <div class="row">
                 <div class="row-info">
-                    <span class="row-label">Wi-Fi Password (WPA2)</span>
-                    <span class="row-sub">Minimum 8 characters required</span>
+                    <span class="row-label">Password</span>
+                    <span class="row-sub">WPA2 (at least 8 characters)</span>
                 </div>
                 <div class="input-group">
-                    <input type="password" id="wifi-pass-input" class="text-input" placeholder="Enter 8+ character password" onchange="onFormChanged()">
+                    <input type="password" id="wifi-pass-input" class="text-input" placeholder="8+ characters" onchange="onFormChanged()">
                     <button type="button" class="btn btn-mini" onclick="togglePass('wifi-pass-input', this)">Show</button>
                     <button type="button" class="btn btn-mini" onclick="generateWifiPassword()">Generate</button>
                 </div>
             </div>
-
-            <div class="row">
-                <div class="row-info">
-                    <span class="row-label">Wi-Fi Frequency Band</span>
-                    <span class="row-sub">2.4 GHz offers maximum compatibility with Linux AP mode</span>
-                </div>
-                <select id="band-select" class="custom-select" aria-label="Wi-Fi Band" onchange="onFormChanged()">
-                    <option value="bg">2.4 GHz (Recommended Compatibility)</option>
-                    <option value="a">5 GHz (High Speed)</option>
-                </select>
-            </div>
         </div>
 
-        <!-- CARD 3: PRIVATE INTERNET ACCESS VPN -->
+        <!-- PIA VPN SETTINGS -->
         <div class="card">
-            <div class="card-title">
-                <span>3. Private Internet Access (PIA) Tunnel</span>
-                <button class="btn btn-mini" onclick="refreshPiaRegions(true)">Update Regions</button>
+            <div class="card-header">
+                <h2 class="card-title">VPN (Private Internet Access)</h2>
             </div>
 
             <div class="row">
                 <div class="row-info">
-                    <span class="row-label">PIA VPN Server Region</span>
-                    <span class="row-sub" id="pia-region-sub">Official PIA OpenVPN server endpoint</span>
+                    <span class="row-label">Region</span>
                 </div>
                 <select id="pia-region-select" class="custom-select" aria-label="PIA Server Region" onchange="onFormChanged()">
                     <option value="us_east.ovpn">US East</option>
@@ -531,27 +579,96 @@
 
             <div class="row">
                 <div class="row-info">
-                    <span class="row-label">PIA Username</span>
-                    <span class="row-sub">Your PIA account username (e.g. p1234567)</span>
+                    <span class="row-label">Username</span>
                 </div>
                 <input type="text" id="pia-user-input" class="text-input" placeholder="p1234567" autocomplete="off" onchange="onFormChanged()">
             </div>
 
             <div class="row">
                 <div class="row-info">
-                    <span class="row-label">PIA Password</span>
-                    <span class="row-sub">Stored locally with 0600 permissions</span>
+                    <span class="row-label">Password</span>
                 </div>
                 <div class="input-group">
-                    <input type="password" id="pia-pass-input" class="text-input" placeholder="Enter PIA password" autocomplete="off" onchange="onFormChanged()">
+                    <input type="password" id="pia-pass-input" class="text-input" placeholder="PIA password" autocomplete="off" onchange="onFormChanged()">
                     <button type="button" class="btn btn-mini" onclick="togglePass('pia-pass-input', this)">Show</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- CONNECTED DEVICES (only visible while router is active) -->
+        <div class="card" id="clients-card" style="display: none;">
+            <div class="card-header">
+                <h2 class="card-title">Connected Devices</h2>
+            </div>
+            <div id="clients-list" style="display: flex; flex-direction: column; gap: 8px;"></div>
+        </div>
+
+        <!-- COLLAPSIBLE ADVANCED & TOOLS -->
+        <button type="button" class="btn advanced-toggle-btn" id="advanced-toggle-btn" onclick="toggleAdvancedDrawer()">
+            <span>Advanced &amp; Hotel Tools</span>
+            <span id="advanced-chevron">▾</span>
+        </button>
+
+        <div class="card advanced-body" id="advanced-body">
+            <div class="row">
+                <div class="row-info">
+                    <span class="row-label">WAN Interface</span>
+                    <span class="row-sub">Upstream hotel Wi-Fi or Ethernet</span>
+                </div>
+                <select id="wan-select" class="custom-select" aria-label="WAN Interface" onchange="onFormChanged()">
+                    <option value="">Scanning...</option>
+                </select>
+            </div>
+
+            <div class="row">
+                <div class="row-info">
+                    <span class="row-label">LAN Interface</span>
+                    <span class="row-sub" id="lan-mode-hint">Wi-Fi hotspot or wired Ethernet LAN</span>
+                </div>
+                <select id="lan-select" class="custom-select" aria-label="LAN Interface" onchange="onLanInterfaceChanged()">
+                    <option value="">Scanning...</option>
+                </select>
+            </div>
+
+            <div class="row" id="band-row">
+                <div class="row-info">
+                    <span class="row-label">Wi-Fi Band</span>
+                    <span class="row-sub">2.4 GHz is most reliable on Linux AP mode</span>
+                </div>
+                <select id="band-select" class="custom-select" aria-label="Wi-Fi Band" onchange="onFormChanged()">
+                    <option value="bg">2.4 GHz (Recommended)</option>
+                    <option value="a">5 GHz</option>
+                </select>
+            </div>
+
+            <div class="row">
+                <div class="row-info">
+                    <span class="row-label">WAN MAC Address</span>
+                    <span class="row-sub">Clone a device MAC for hotel passes or randomize for privacy</span>
+                </div>
+                <select id="wan-mac-mode" class="custom-select" aria-label="WAN MAC Mode" onchange="onWanMacModeChanged()">
+                    <option value="default">Device Default</option>
+                    <option value="random">Randomize (Private)</option>
+                    <option value="custom">Custom / Cloned MAC</option>
+                </select>
+            </div>
+
+            <div class="row" id="wan-custom-mac-row" style="display: none;">
+                <div class="row-info">
+                    <span class="row-label">Custom MAC</span>
+                    <span class="row-sub">Format: AA:BB:CC:DD:EE:FF</span>
+                </div>
+                <div class="input-group">
+                    <input type="text" id="wan-custom-mac-input" class="text-input" placeholder="02:1A:2B:3C:4D:5E" maxlength="17" onchange="onFormChanged()">
+                    <button type="button" class="btn btn-mini" onclick="fillRandomCustomMac()">Random</button>
+                    <button type="button" class="btn btn-mini" onclick="applyWanMacNow()">Apply</button>
                 </div>
             </div>
 
             <div class="row">
                 <div class="row-info">
                     <span class="row-label">Strict VPN Kill Switch</span>
-                    <span class="row-sub">Blocks all LAN client traffic from leaving over WAN if the PIA tunnel drops</span>
+                    <span class="row-sub">Block LAN traffic if VPN disconnects</span>
                 </div>
                 <label class="toggle-switch">
                     <input type="checkbox" id="killswitch-toggle" checked onchange="onFormChanged()">
@@ -561,23 +678,28 @@
 
             <div class="row">
                 <div class="row-info">
-                    <span class="row-label">Start Automatically on Device Boot</span>
-                    <span class="row-sub">Automatically connect PIA VPN and launch your secure hotspot whenever this device powers on</span>
+                    <span class="row-label">Start on Boot</span>
+                    <span class="row-sub">Auto-start VPN and hotspot on power on</span>
                 </div>
                 <label class="toggle-switch">
                     <input type="checkbox" id="autostart-toggle" onchange="onFormChanged()">
                     <span class="toggle-slider"></span>
                 </label>
             </div>
-        </div>
 
-        <!-- CARD 4: CONNECTED CLIENTS & LOGS -->
-        <div class="card">
-            <h2 class="card-title">Connected Devices &amp; Tunnel Logs</h2>
-            <div id="clients-list" style="display: flex; flex-direction: column; gap: 8px;">
-                <div style="color: var(--text-muted); font-size: 0.9rem;">No devices connected yet.</div>
+            <div class="row">
+                <div class="row-info">
+                    <span class="row-label">Quick Tools</span>
+                </div>
+                <div class="input-group">
+                    <button type="button" class="btn btn-mini" onclick="openHotelPortalLogin()">Hotel Login Page</button>
+                    <button type="button" class="btn btn-mini" onclick="refreshInterfaces()">Refresh Interfaces</button>
+                    <button type="button" class="btn btn-mini" onclick="refreshPiaRegions(true)">Update Regions</button>
+                    <button type="button" class="btn btn-mini" onclick="checkVpnExitIp()">Verify VPN IP</button>
+                </div>
             </div>
-            <pre class="log-box" id="router-log-box">Ready. Configure WAN, LAN, SSID, and PIA credentials above, then click "Start Travel Router".</pre>
+
+            <pre class="log-box" id="router-log-box">Ready.</pre>
         </div>
     </div>
 
@@ -595,11 +717,19 @@
     <script>
         const path = require('path');
         const travelRouter = require(path.join(__dirname, 'travel-router.js'));
+        let qrLib = null;
+        try {
+            if (window.__HOST_APP_DIR) {
+                qrLib = require(path.join(window.__HOST_APP_DIR, 'remote', 'qr.js'));
+            }
+        } catch (e) {}
 
         let cachedInterfaces = [];
         let isBusy = false;
         let routerRunning = false;
         let liveLogs = [];
+        let detectedPortalUrl = '';
+        let lastQrPayload = '';
 
         function escapeText(s) {
             return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -615,6 +745,15 @@
             }
         }
 
+        function toggleAdvancedDrawer(forceOpen = null) {
+            const body = document.getElementById('advanced-body');
+            const chev = document.getElementById('advanced-chevron');
+            if (!body) return;
+            const nextOpen = forceOpen !== null ? Boolean(forceOpen) : !body.classList.contains('open');
+            body.classList.toggle('open', nextOpen);
+            if (chev) chev.textContent = nextOpen ? '▴' : '▾';
+        }
+
         function togglePass(inputId, btn) {
             const el = document.getElementById(inputId);
             if (!el) return;
@@ -626,14 +765,66 @@
         function generateWifiPassword() {
             const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
             let out = '';
-            for (let i = 0; i < 12; i++) {
-                out += chars[Math.floor(Math.random() * chars.length)];
-            }
+            for (let i = 0; i < 12; i++) out += chars[Math.floor(Math.random() * chars.length)];
             const el = document.getElementById('wifi-pass-input');
             el.value = out;
             el.type = 'text';
             onFormChanged();
             if (window.ControllerManager) window.ControllerManager.showToast('Password Generated', out);
+        }
+
+        function onWanMacModeChanged() {
+            const mode = document.getElementById('wan-mac-mode').value;
+            const row = document.getElementById('wan-custom-mac-row');
+            if (row) row.style.display = mode === 'custom' ? 'flex' : 'none';
+            onFormChanged();
+        }
+
+        function fillRandomCustomMac() {
+            const mac = travelRouter.generateRandomMac();
+            const inp = document.getElementById('wan-custom-mac-input');
+            if (inp) inp.value = mac;
+            onFormChanged();
+        }
+
+        async function applyWanMacNow() {
+            const cfg = readFormValues();
+            appendLog(`Applying WAN MAC (${cfg.wanMacMode}) on ${cfg.wanInterface}...`);
+            const res = await travelRouter.applyWanMac(cfg.wanInterface, cfg.wanMacMode, cfg.wanCustomMac, appendLog);
+            if (window.ControllerManager) {
+                window.ControllerManager.showToast(res.ok ? 'WAN MAC Updated' : 'MAC Error', res.message);
+            }
+            await refreshInterfaces();
+            await checkHotelPortal();
+        }
+
+        function openHotelPortalLogin() {
+            const target = detectedPortalUrl || 'http://neverssl.com';
+            const appDir = window.__HOST_APP_DIR || '';
+            if (appDir) {
+                const viewerUrl = `file://${encodeURI(appDir + '/viewer.html')}?url=${encodeURIComponent(target)}`;
+                window.location.href = viewerUrl;
+            } else {
+                window.location.href = target;
+            }
+        }
+
+        async function checkHotelPortal() {
+            const banner = document.getElementById('portal-banner');
+            if (!banner) return;
+            if (routerRunning) {
+                banner.classList.remove('visible');
+                return;
+            }
+            const wanIf = document.getElementById('wan-select').value || '';
+            const res = await travelRouter.checkCaptivePortal(wanIf);
+            if (res && res.portalDetected) {
+                detectedPortalUrl = res.portalUrl || 'http://neverssl.com';
+                banner.classList.add('visible');
+            } else {
+                detectedPortalUrl = '';
+                banner.classList.remove('visible');
+            }
         }
 
         function readFormValues() {
@@ -647,7 +838,9 @@
                 piaUsername: document.getElementById('pia-user-input').value.trim(),
                 piaPassword: document.getElementById('pia-pass-input').value,
                 killSwitch: document.getElementById('killswitch-toggle').checked,
-                autoStartOnBoot: document.getElementById('autostart-toggle').checked
+                autoStartOnBoot: document.getElementById('autostart-toggle').checked,
+                wanMacMode: document.getElementById('wan-mac-mode').value || 'default',
+                wanCustomMac: document.getElementById('wan-custom-mac-input').value.trim()
             };
         }
 
@@ -660,14 +853,36 @@
             const iface = cachedInterfaces.find(i => i.name === lanVal);
             const isWifi = !iface || iface.type === 'wifi';
             const wifiCard = document.getElementById('wifi-ap-card');
+            const bandRow = document.getElementById('band-row');
             const hint = document.getElementById('lan-mode-hint');
             if (wifiCard) wifiCard.style.display = isWifi ? 'flex' : 'none';
+            if (bandRow) bandRow.style.display = isWifi ? 'flex' : 'none';
             if (hint) {
                 hint.innerText = isWifi
-                    ? 'Wi-Fi adapter selected — will broadcast a WPA2 wireless hotspot (10.42.0.1/24)'
-                    : 'Ethernet port selected — will run a shared wired DHCP LAN server (10.42.0.1/24)';
+                    ? 'Wi-Fi adapter (WPA2 Hotspot • 10.42.0.1/24)'
+                    : 'Ethernet port (Shared Wired LAN • 10.42.0.1/24)';
             }
             onFormChanged();
+        }
+
+        function updateWifiQr(ssid, password, isWifi) {
+            const qrBox = document.getElementById('wifi-qr-box');
+            const qrHint = document.getElementById('hero-qr-hint');
+            if (!qrBox) return;
+            if (!isWifi || !qrLib) {
+                qrBox.style.display = 'none';
+                if (qrHint) qrHint.textContent = isWifi ? 'Connect your devices to this Wi-Fi network.' : 'Plug devices into the LAN Ethernet port.';
+                return;
+            }
+            const payload = travelRouter.buildWifiQrPayload(ssid, password);
+            if (payload !== lastQrPayload) {
+                lastQrPayload = payload;
+                try {
+                    qrBox.innerHTML = qrLib.toSvg(payload, { quietZone: 2, fg: '#000000', bg: '#ffffff' });
+                } catch (e) {}
+            }
+            qrBox.style.display = 'flex';
+            if (qrHint) qrHint.textContent = 'Scan with your phone camera to join Wi-Fi instantly.';
         }
 
         async function refreshInterfaces() {
@@ -677,23 +892,20 @@
             const lanSel = document.getElementById('lan-select');
 
             if (cachedInterfaces.length === 0) {
-                wanSel.innerHTML = '<option value="">No network interfaces detected</option>';
-                lanSel.innerHTML = '<option value="">No network interfaces detected</option>';
+                wanSel.innerHTML = '<option value="">No interfaces found</option>';
+                lanSel.innerHTML = '<option value="">No interfaces found</option>';
                 return;
             }
 
             const buildOpts = (forLan) => cachedInterfaces.map(iface => {
-                const kind = iface.type === 'wifi'
-                    ? (forLan ? 'Wi-Fi (Hotspot AP)' : 'Wi-Fi')
-                    : (forLan ? 'Ethernet (Shared LAN)' : 'Ethernet');
-                const stateInfo = iface.ip ? ` — ${iface.ip}` : (iface.connection ? ` — ${iface.connection}` : '');
-                return `<option value="${escapeText(iface.name)}">${escapeText(iface.name)} • ${kind}${escapeText(stateInfo)}</option>`;
+                const kind = iface.type === 'wifi' ? (forLan ? 'Wi-Fi AP' : 'Wi-Fi') : 'Ethernet';
+                const extra = iface.ip ? ` (${iface.ip})` : '';
+                return `<option value="${escapeText(iface.name)}">${escapeText(iface.name)} · ${kind}${escapeText(extra)}</option>`;
             }).join('');
 
             wanSel.innerHTML = buildOpts(false);
             lanSel.innerHTML = buildOpts(true);
 
-            // Sensible defaults: Ethernet as WAN, Wi-Fi as LAN
             const defWan = cfg.wanInterface && cachedInterfaces.some(i => i.name === cfg.wanInterface)
                 ? cfg.wanInterface
                 : ((cachedInterfaces.find(i => i.type === 'ethernet') || cachedInterfaces[0]).name);
@@ -708,38 +920,28 @@
 
         async function refreshPiaRegions(forceDownload = false) {
             const sel = document.getElementById('pia-region-select');
-            const sub = document.getElementById('pia-region-sub');
             const cfg = travelRouter.loadConfig();
 
             if (forceDownload || !travelRouter.hasPiaProfilesSync()) {
-                if (sub) sub.innerText = 'Downloading latest PIA OpenVPN regions...';
                 const dl = await travelRouter.downloadPiaProfiles(appendLog);
                 if (!dl.ok && window.ControllerManager) {
-                    window.ControllerManager.showToast('PIA Region Update Failed', dl.message);
+                    window.ControllerManager.showToast('Region Update Failed', dl.message);
                 }
             }
 
             const regions = travelRouter.listPiaRegions();
             if (regions.length > 0) {
                 sel.innerHTML = regions.map(r => `<option value="${escapeText(r.file)}">${escapeText(r.label)}</option>`).join('');
-                if (cfg.piaRegion && regions.some(r => r.file === cfg.piaRegion)) {
-                    sel.value = cfg.piaRegion;
-                } else {
-                    sel.value = regions[0].file;
-                }
-                if (sub) sub.innerText = `${regions.length} official PIA OpenVPN regions loaded`;
-            } else {
-                if (sub) sub.innerText = 'Click "Update Regions" when online to fetch PIA server list';
+                sel.value = (cfg.piaRegion && regions.some(r => r.file === cfg.piaRegion)) ? cfg.piaRegion : regions[0].file;
             }
         }
 
         async function checkVpnExitIp() {
-            const ipEl = document.getElementById('vpn-ip-val');
-            const locEl = document.getElementById('vpn-loc-sub');
+            const el = document.getElementById('hero-vpn-ip');
             const info = await travelRouter.fetchPublicVpnInfo();
-            if (info && info.ip) {
-                ipEl.innerText = info.ip;
-                locEl.innerText = [info.city, info.region, info.country].filter(Boolean).join(', ') || info.org || 'Verified via tun_pia0';
+            if (info && info.ip && el) {
+                const loc = [info.city, info.country].filter(Boolean).join(', ');
+                el.innerText = loc ? `${info.ip} (${loc})` : info.ip;
             }
         }
 
@@ -751,82 +953,70 @@
             const pill = document.getElementById('router-status-pill');
             const pillText = document.getElementById('router-status-text');
             const btn = document.getElementById('btn-toggle-router');
+            const hero = document.getElementById('active-hero');
+            const clientsCard = document.getElementById('clients-card');
 
             if (st.running) {
                 pill.className = 'status-pill online';
-                pillText.innerText = 'Online • PIA Protected';
-                btn.innerText = 'Stop Travel Router';
+                pillText.innerText = 'Protected';
+                btn.innerText = 'Stop';
                 btn.className = 'btn btn-danger';
             } else if (st.tunUp || st.lanUp) {
-                pill.className = 'status-pill starting';
-                pillText.innerText = st.tunUp ? 'VPN Up • LAN Offline' : 'LAN Up • VPN Disconnected (Blocked)';
-                btn.innerText = 'Stop Travel Router';
+                pill.className = 'status-pill warn';
+                pillText.innerText = st.tunUp ? 'VPN Up · LAN Off' : 'VPN Reconnecting';
+                btn.innerText = 'Stop';
                 btn.className = 'btn btn-danger';
             } else {
                 pill.className = 'status-pill';
-                pillText.innerText = 'Stopped';
-                btn.innerText = 'Start Travel Router';
+                pillText.innerText = detectedPortalUrl ? 'Hotel Login Needed' : 'Stopped';
+                if (detectedPortalUrl) pill.className = 'status-pill warn';
+                btn.innerText = 'Start';
                 btn.className = 'btn btn-primary';
             }
 
-            const ipEl = document.getElementById('vpn-ip-val');
-            const locEl = document.getElementById('vpn-loc-sub');
-            if (st.tunUp) {
-                if (ipEl.innerText === 'Disconnected') {
-                    ipEl.innerText = st.tunIp || 'Connected';
-                    locEl.innerText = `Tunnel: tun_pia0 (${st.tunIp})`;
-                    checkVpnExitIp();
-                }
-            } else {
-                ipEl.innerText = 'Disconnected';
-                locEl.innerText = 'Tunnel interface: tun_pia0';
-            }
+            const active = st.running || st.lanUp;
+            if (hero) hero.classList.toggle('visible', active);
+            if (clientsCard) clientsCard.style.display = active ? 'flex' : 'none';
 
-            const lanVal = document.getElementById('lan-net-val');
-            const lanSub = document.getElementById('lan-net-sub');
-            if (st.lanUp) {
+            if (active) {
                 const iface = cachedInterfaces.find(i => i.name === st.activeLanDev);
                 const isWifi = !iface || iface.type === 'wifi';
-                lanVal.innerText = isWifi ? st.config.ssid : `${st.activeLanDev} (Wired)`;
-                lanSub.innerText = `Gateway 10.42.0.1 • ${st.config.killSwitch !== false ? 'Kill Switch Active' : 'NAT Active'}`;
-            } else {
-                lanVal.innerText = 'Inactive';
-                lanSub.innerText = 'Gateway: 10.42.0.1/24 • Kill Switch Ready';
-            }
+                const ssidEl = document.getElementById('hero-ssid');
+                if (ssidEl) ssidEl.innerText = isWifi ? (st.config.ssid || 'Rowe-Travel-VPN') : `${st.activeLanDev} (Wired LAN)`;
+                updateWifiQr(st.config.ssid, st.config.wifiPassword, isWifi);
 
-            const stealthVal = document.getElementById('wan-stealth-val');
-            const stealthSub = document.getElementById('wan-stealth-sub');
-            if (stealthVal && stealthSub) {
-                if (st.running || st.lanUp) {
-                    stealthVal.innerText = 'Stealth Active';
-                    stealthVal.style.color = 'var(--success-color)';
-                    stealthSub.innerText = `Inbound WAN (${st.config.wanInterface || 'uplink'}) dropped • Remote LAN-only`;
-                } else {
-                    stealthVal.innerText = 'Standby';
-                    stealthVal.style.color = '#ffffff';
-                    stealthSub.innerText = 'Drops unsolicited inbound WAN traffic when active';
+                const ipEl = document.getElementById('hero-vpn-ip');
+                if (st.tunUp && ipEl && (ipEl.innerText === 'Connecting...' || ipEl.innerText === 'Disconnected')) {
+                    ipEl.innerText = st.tunIp || 'Connected';
+                    checkVpnExitIp();
+                } else if (!st.tunUp && ipEl) {
+                    ipEl.innerText = 'Disconnected';
                 }
-            }
 
-            document.getElementById('clients-count-val').innerText = `${st.clients.length} Client${st.clients.length === 1 ? '' : 's'}`;
-            const cList = document.getElementById('clients-list');
-            if (st.clients.length === 0) {
-                cList.innerHTML = `<div style="color: var(--text-muted); font-size: 0.9rem;">${st.lanUp ? 'Waiting for devices to join your network...' : 'Start the Travel Router to connect devices.'}</div>`;
-            } else {
-                cList.innerHTML = st.clients.map(c => `
-                    <div class="client-item">
-                        <div>
-                            <strong style="color: #fff;">${escapeText(c.hostname)}</strong>
-                            <span style="color: var(--text-muted); margin-left: 10px;">${escapeText(c.mac)}</span>
-                        </div>
-                        <span style="color: var(--success-color); font-weight: 700;">${escapeText(c.ip)}</span>
-                    </div>
-                `).join('');
+                const countEl = document.getElementById('hero-clients-count');
+                if (countEl) countEl.innerText = `${st.clients.length} connected`;
+
+                const cList = document.getElementById('clients-list');
+                if (cList) {
+                    if (st.clients.length === 0) {
+                        cList.innerHTML = `<div class="row-sub">Waiting for devices to join...</div>`;
+                    } else {
+                        cList.innerHTML = st.clients.map(c => `
+                            <div class="client-item">
+                                <div>
+                                    <strong style="color: #fff;">${escapeText(c.hostname)}</strong>
+                                    <span style="color: var(--text-muted); margin-left: 8px; font-size: 0.78rem;">${escapeText(c.mac)}</span>
+                                </div>
+                                <span style="color: var(--success-color); font-weight: 600;">${escapeText(c.ip)}</span>
+                            </div>
+                        `).join('');
+                    }
+                }
             }
 
             if (liveLogs.length === 0 && st.recentLogs.length > 0) {
                 const box = document.getElementById('router-log-box');
-                box.textContent = st.recentLogs.join('\n');
+                if (box) box.textContent = st.recentLogs.join('\n');
             }
         }
 
@@ -840,29 +1030,29 @@
             btn.disabled = true;
 
             if (routerRunning) {
-                pill.className = 'status-pill starting';
+                pill.className = 'status-pill warn';
                 pillText.innerText = 'Stopping...';
                 appendLog('Stopping Travel Router...');
                 const res = await travelRouter.stopRouter(appendLog);
                 if (!res.ok) {
+                    toggleAdvancedDrawer(true);
                     await showThemedAlert({ title: 'Stop Error', message: res.message });
                 } else if (window.ControllerManager) {
-                    window.ControllerManager.showToast('Travel Router Stopped', 'Hotspot and PIA VPN disconnected.');
+                    window.ControllerManager.showToast('Travel Router Stopped', 'Hotspot and VPN disconnected.');
                 }
             } else {
                 const cfg = readFormValues();
-                pill.className = 'status-pill starting';
-                pillText.innerText = 'Starting PIA Tunnel...';
+                pill.className = 'status-pill warn';
+                pillText.innerText = 'Connecting...';
                 liveLogs = [];
-                appendLog(`Starting Travel Router (WAN: ${cfg.wanInterface}, LAN: ${cfg.lanInterface}, Region: ${cfg.piaRegion})...`);
+                appendLog(`Starting Travel Router (${cfg.piaRegion})...`);
                 const res = await travelRouter.startRouter(cfg, appendLog);
                 if (!res.ok) {
                     appendLog(`ERROR: ${res.message}`);
-                    await showThemedAlert({ title: 'Travel Router Failed to Start', message: res.message });
-                } else {
-                    if (window.ControllerManager) {
-                        window.ControllerManager.showToast('Travel Router Active', res.message);
-                    }
+                    toggleAdvancedDrawer(true);
+                    await showThemedAlert({ title: 'Could Not Start', message: res.message });
+                } else if (window.ControllerManager) {
+                    window.ControllerManager.showToast('Travel Router Active', 'VPN & WAN stealth protection enabled.');
                 }
             }
 
@@ -870,6 +1060,7 @@
             isBusy = false;
             await refreshStatus();
             if (routerRunning) checkVpnExitIp();
+            else checkHotelPortal();
         }
 
         async function initPage() {
@@ -881,12 +1072,16 @@
             document.getElementById('pia-pass-input').value = cfg.piaPassword || '';
             document.getElementById('killswitch-toggle').checked = cfg.killSwitch !== false;
             document.getElementById('autostart-toggle').checked = !!cfg.autoStartOnBoot;
+            document.getElementById('wan-mac-mode').value = cfg.wanMacMode || 'default';
+            document.getElementById('wan-custom-mac-input').value = cfg.wanCustomMac || '';
+            onWanMacModeChanged();
 
             await Promise.all([
                 refreshInterfaces(),
                 refreshPiaRegions(false)
             ]);
             await refreshStatus();
+            await checkHotelPortal();
             setInterval(refreshStatus, 5000);
         }
 

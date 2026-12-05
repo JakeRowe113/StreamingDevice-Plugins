@@ -30,8 +30,32 @@ const DEFAULT_CONFIG = {
     piaPassword: '',
     piaRegion: 'us_east.ovpn',
     killSwitch: true,
-    autoStartOnBoot: false
+    autoStartOnBoot: false,
+    wanMacMode: 'default', // 'default' | 'random' | 'custom'
+    wanCustomMac: ''
 };
+
+function escapeWifiQrField(str) {
+    return String(str || '').replace(/([\\;,:"])/g, '\\$1');
+}
+
+function buildWifiQrPayload(ssid, password) {
+    const s = escapeWifiQrField(ssid || 'Rowe-Travel-VPN');
+    const p = escapeWifiQrField(password || '');
+    return p ? `WIFI:T:WPA;S:${s};P:${p};;` : `WIFI:T:nopass;S:${s};;`;
+}
+
+function isValidMac(mac) {
+    return /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(String(mac || '').trim());
+}
+
+function generateRandomMac() {
+    const bytes = [];
+    for (let i = 0; i < 6; i++) bytes.push(Math.floor(Math.random() * 256));
+    // Locally administered, unicast MAC (bit 1 = 1, bit 0 = 0)
+    bytes[0] = (bytes[0] | 0x02) & 0xfe;
+    return bytes.map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
+}
 
 function ensureDirs() {
     if (!fs.existsSync(CONFIG_ROOT)) fs.mkdirSync(CONFIG_ROOT, { recursive: true, mode: 0o700 });
@@ -398,6 +422,42 @@ async function getRouterStatus() {
     };
 }
 
+async function checkCaptivePortal(wanIf = '') {
+    const args = ['-sS', '-o', '/dev/null', '-w', '%{http_code}|%{redirect_url}', '--max-time', '4'];
+    if (wanIf) args.push('--interface', wanIf);
+    args.push('http://connectivitycheck.gstatic.com/generate_204');
+
+    const res = await execCmd('curl', args, 5000);
+    if (!res.ok || !res.stdout) {
+        return { status: 'offline', portalDetected: false, portalUrl: '' };
+    }
+    const [codeStr, redirectUrl] = res.stdout.trim().split('|');
+    const code = parseInt(codeStr, 10) || 0;
+    if (code === 204) {
+        return { status: 'online', portalDetected: false, portalUrl: '' };
+    }
+    if (code >= 200 && code < 400) {
+        const portalUrl = (redirectUrl && /^https?:\/\//i.test(redirectUrl))
+            ? redirectUrl.trim()
+            : 'http://neverssl.com';
+        return { status: 'portal', portalDetected: true, portalUrl };
+    }
+    return { status: 'offline', portalDetected: false, portalUrl: '' };
+}
+
+async function applyWanMac(wanIf, macMode = 'default', customMac = '', onLog = null) {
+    if (!wanIf) return { ok: false, message: 'No WAN interface selected.' };
+    const mode = ['default', 'random', 'custom'].includes(macMode) ? macMode : 'default';
+    if (mode === 'custom' && !isValidMac(customMac)) {
+        return { ok: false, message: 'Custom MAC must be formatted as AA:BB:CC:DD:EE:FF.' };
+    }
+    const res = await runPrivilegedHelper(['apply-wan-mac', wanIf, mode, customMac || ''], onLog);
+    if (!res.ok) {
+        return { ok: false, message: (res.stderr || res.stdout || 'Failed to apply WAN MAC address.').trim() };
+    }
+    return { ok: true, message: mode === 'default' ? 'Restored hardware MAC.' : 'Applied WAN MAC address.' };
+}
+
 async function fetchPublicVpnInfo() {
     const res = await execCmd('curl', ['--interface', 'tun_pia0', '-fsSL', '--max-time', '5', 'https://ipinfo.io/json'], 6000);
     if (!res.ok || !res.stdout.trim()) return null;
@@ -486,6 +546,12 @@ async function startRouter(cfgInput = null, onLog = null) {
     fs.writeFileSync(AUTH_FILE, `${cfg.piaUsername.trim()}\n${cfg.piaPassword}\n`, { mode: 0o600 });
     try { fs.chmodSync(AUTH_FILE, 0o600); } catch (e) {}
 
+    const wanMacMode = ['default', 'random', 'custom'].includes(cfg.wanMacMode) ? cfg.wanMacMode : 'default';
+    const wanCustomMac = String(cfg.wanCustomMac || '').trim();
+    if (wanMacMode === 'custom' && !isValidMac(wanCustomMac)) {
+        return { ok: false, message: 'Custom WAN MAC address must be formatted as AA:BB:CC:DD:EE:FF.' };
+    }
+
     const runtimePayload = {
         wanInterface: cfg.wanInterface,
         lanInterface: cfg.lanInterface,
@@ -495,7 +561,9 @@ async function startRouter(cfgInput = null, onLog = null) {
         band: cfg.band === 'a' ? 'a' : 'bg',
         ovpnPath,
         authPath: AUTH_FILE,
-        killSwitch: cfg.killSwitch !== false
+        killSwitch: cfg.killSwitch !== false,
+        wanMacMode,
+        wanCustomMac
     };
     fs.writeFileSync(RUNTIME_CFG_FILE, JSON.stringify(runtimePayload, null, 2), { mode: 0o600 });
 
@@ -573,6 +641,11 @@ module.exports = {
     listNetworkInterfaces,
     getRouterStatus,
     fetchPublicVpnInfo,
+    checkCaptivePortal,
+    applyWanMac,
+    buildWifiQrPayload,
+    isValidMac,
+    generateRandomMac,
     runPrivilegedHelper,
     startRouter,
     stopRouter,

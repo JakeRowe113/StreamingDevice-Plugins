@@ -16,6 +16,72 @@ LOG_FILE="/tmp/streaming-travel-router-ovpn.log"
 STATE_FILE="/run/streaming-travel-router.state"
 CONN_NAME="streaming-travel-lan"
 
+apply_wan_mac() {
+    local wan_if="$1"
+    local mac_mode="${2:-default}"
+    local custom_mac="${3:-}"
+
+    [[ -z "${wan_if}" || "${wan_if}" == "lo" ]] && return 0
+
+    local conn_name
+    conn_name="$(nmcli -t -f DEVICE,CONNECTION device status 2>/dev/null | awk -F: -v d="${wan_if}" '$1 == d { print $2; exit }')"
+    local dev_type
+    dev_type="$(nmcli -t -f DEVICE,TYPE device status 2>/dev/null | awk -F: -v d="${wan_if}" '$1 == d { print $2; exit }')"
+
+    local prop=""
+    if [[ "${dev_type}" == "wifi" ]]; then
+        prop="802-11-wireless.cloned-mac-address"
+    elif [[ "${dev_type}" == "ethernet" ]]; then
+        prop="802-3-ethernet.cloned-mac-address"
+    fi
+
+    local target_mac=""
+    if [[ "${mac_mode}" == "random" ]]; then
+        # Generate a valid locally-administered unicast MAC (x2:xx:xx:xx:xx:xx)
+        target_mac="$(od -An -N6 -tx1 /dev/urandom | awk '{ printf "%02x:%s:%s:%s:%s:%s", (or(strtonum("0x"$1), 2) - and(strtonum("0x"$1), 1)), $2, $3, $4, $5, $6 }' 2>/dev/null || true)"
+        if [[ -z "${target_mac}" || ! "${target_mac}" =~ ^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$ ]]; then
+            target_mac="$(printf '02:%02x:%02x:%02x:%02x:%02x' $((RANDOM%256)) $((RANDOM%256)) $((RANDOM%256)) $((RANDOM%256)) $((RANDOM%256)))"
+        fi
+    elif [[ "${mac_mode}" == "custom" ]]; then
+        if [[ "${custom_mac}" =~ ^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$ ]]; then
+            target_mac="${custom_mac,,}"
+        else
+            echo "Invalid custom MAC address: ${custom_mac}" >&2
+            return 1
+        fi
+    else
+        # default: restore permanent hardware MAC if previously changed
+        if [[ -n "${conn_name}" && "${conn_name}" != "--" && -n "${prop}" ]]; then
+            local cur_cloned
+            cur_cloned="$(nmcli -g "${prop}" connection show "${conn_name}" 2>/dev/null || true)"
+            if [[ -n "${cur_cloned}" && "${cur_cloned}" != "permanent" && "${cur_cloned}" != "preserve" ]]; then
+                echo "Restoring permanent hardware MAC on ${wan_if}..."
+                nmcli connection modify "${conn_name}" "${prop}" permanent >/dev/null 2>&1 || true
+                nmcli connection up "${conn_name}" >/dev/null 2>&1 || true
+            fi
+        fi
+        return 0
+    fi
+
+    echo "Applying WAN MAC ${target_mac} on ${wan_if}..."
+    if [[ -n "${conn_name}" && "${conn_name}" != "--" && -n "${prop}" ]]; then
+        nmcli connection modify "${conn_name}" "${prop}" "${target_mac}" >/dev/null 2>&1 || true
+        nmcli connection up "${conn_name}" >/dev/null 2>&1 || true
+    else
+        ip link set dev "${wan_if}" down >/dev/null 2>&1 || true
+        ip link set dev "${wan_if}" address "${target_mac}" >/dev/null 2>&1 || true
+        ip link set dev "${wan_if}" up >/dev/null 2>&1 || true
+    fi
+
+    # Wait briefly for WAN IPv4 lease after MAC change
+    for _ in {1..16}; do
+        if ip -4 addr show dev "${wan_if}" 2>/dev/null | grep -q "inet "; then
+            break
+        fi
+        sleep 0.5
+    done
+}
+
 cleanup_wan_input_for_cmd() {
     local cmd="$1"
     command -v "${cmd}" >/dev/null 2>&1 || return 0
@@ -124,6 +190,8 @@ case "${ACTION}" in
         OVPN_FILE="$(jq -r '.ovpnPath // empty' "${CFG_JSON}")"
         AUTH_FILE="$(jq -r '.authPath // empty' "${CFG_JSON}")"
         KILL_SWITCH="$(jq -r 'if .killSwitch == false then "0" else "1" end' "${CFG_JSON}")"
+        WAN_MAC_MODE="$(jq -r '.wanMacMode // "default"' "${CFG_JSON}")"
+        WAN_CUSTOM_MAC="$(jq -r '.wanCustomMac // empty' "${CFG_JSON}")"
 
         if [[ -z "${WAN_IF}" || -z "${LAN_IF}" ]]; then
             echo "Both WAN and LAN interfaces must be selected." >&2
@@ -149,6 +217,11 @@ case "${ACTION}" in
 
         echo "Enabling IPv4 packet forwarding..."
         sysctl -w net.ipv4.ip_forward=1 >/dev/null
+
+        # 0. Apply optional WAN MAC spoofing/cloning before starting VPN
+        if [[ "${WAN_MAC_MODE}" != "default" ]]; then
+            apply_wan_mac "${WAN_IF}" "${WAN_MAC_MODE}" "${WAN_CUSTOM_MAC}"
+        fi
 
         # 1. Start Private Internet Access OpenVPN Tunnel FIRST so WAN has internet & DNS
         echo "Connecting to Private Internet Access VPN..."
@@ -263,6 +336,13 @@ WAN_STEALTH=1
 STARTED_AT=$(date -Iseconds)
 EOF
         echo "Travel Router is active! Device is stealth-locked on WAN and all LAN traffic is tunneled through PIA VPN."
+        ;;
+
+    apply-wan-mac)
+        WAN_IF="${2:-}"
+        MAC_MODE="${3:-default}"
+        CUSTOM_MAC="${4:-}"
+        apply_wan_mac "${WAN_IF}" "${MAC_MODE}" "${CUSTOM_MAC}"
         ;;
 
     stop)
