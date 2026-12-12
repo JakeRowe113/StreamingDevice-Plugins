@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Watch Together</title>
+    <script>
+        (function() {
+            const params = new URLSearchParams(window.location.search);
+            const appDir = params.get('appDir') || '';
+            window.__HOST_APP_DIR = appDir;
+            window.__HOST_HOME_URL = params.get('home') || (appDir ? `file://${encodeURI(appDir + '/index.html')}` : 'index.html');
+            if (appDir) {
+                const s = document.createElement('script');
+                s.src = `file://${encodeURI(appDir + '/storage.js')}`;
+                document.head.appendChild(s);
+            }
+            const savedScale = localStorage.getItem('system_display_scale');
+            if (savedScale) {
+                const factor = parseFloat(savedScale) / 100;
+                try {
+                    const { webFrame } = require('electron');
+                    webFrame.setZoomFactor(factor);
+                } catch (e) {
+                    document.documentElement.style.zoom = factor;
+                }
+            }
+        })();
+    </script>
+    <style>
+        :root {
+            --bg-color: #0a0a0c;
+            --card-bg: #131317;
+            --surface-bg: #18181c;
+            --border-subtle: rgba(255, 255, 255, 0.07);
+            --border-strong: rgba(255, 255, 255, 0.14);
+            --text-color: #f4f4f5;
+            --text-muted: #8e8e98;
+            --accent: #38bdf8;
+            --success: #4ade80;
+            --danger: #f87171;
+        }
+
+        * { box-sizing: border-box; }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            background: var(--bg-color);
+            color: var(--text-color);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        .page {
+            max-width: 1060px;
+            margin: 0 auto;
+            padding: 28px 32px 56px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .topbar-left {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .home-btn {
+            width: 42px;
+            height: 42px;
+            border-radius: 12px;
+            background: var(--card-bg);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-color);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            text-decoration: none;
+            cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease;
+        }
+
+        .home-btn:hover, .home-btn:focus {
+            background: var(--surface-bg);
+            border-color: var(--border-strong);
+            outline: none;
+        }
+
+        .title-wrap h1 {
+            margin: 0;
+            font-size: 1.55rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .title-wrap p {
+            margin: 3px 0 0;
+            font-size: 0.86rem;
+            color: var(--text-muted);
+        }
+
+        .status-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 6px 13px;
+            border-radius: 999px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            background: rgba(56, 189, 248, 0.14);
+            color: var(--accent);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+        }
+
+        .status-badge.muted {
+            background: rgba(255, 255, 255, 0.05);
+            color: var(--text-muted);
+            border-color: var(--border-subtle);
+        }
+
+        .status-badge.success {
+            background: rgba(74, 222, 128, 0.14);
+            color: var(--success);
+            border-color: rgba(74, 222, 128, 0.35);
+        }
+
+        .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: currentColor;
+        }
+
+        .grid-2 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+            gap: 18px;
+        }
+
+        .card {
+            background: var(--card-bg);
+            border: 1px solid var(--border-subtle);
+            border-radius: 16px;
+            padding: 20px 22px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .card h2 {
+            margin: 0;
+            font-size: 1.05rem;
+            font-weight: 650;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .sub {
+            font-size: 0.82rem;
+            color: var(--text-muted);
+            line-height: 1.45;
+        }
+
+        .row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .input, .select {
+            background: #0d0d10;
+            border: 1px solid var(--border-strong);
+            border-radius: 10px;
+            color: var(--text-color);
+            padding: 9px 12px;
+            font-size: 0.9rem;
+            outline: none;
+        }
+
+        .input:focus, .select:focus {
+            border-color: var(--accent);
+        }
+
+        .btn {
+            background: var(--surface-bg);
+            border: 1px solid var(--border-strong);
+            color: var(--text-color);
+            border-radius: 10px;
+            padding: 9px 16px;
+            font-size: 0.88rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.15s ease, transform 0.1s ease, border-color 0.15s ease;
+        }
+
+        .btn:hover, .btn:focus {
+            background: rgba(255, 255, 255, 0.1);
+            border-color: rgba(255, 255, 255, 0.25);
+            outline: none;
+        }
+
+        .btn:active { transform: scale(0.97); }
+
+        .btn.primary {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: #06131c;
+        }
+
+        .btn.primary:hover, .btn.primary:focus {
+            background: #7dd3fc;
+            border-color: #7dd3fc;
+        }
+
+        .btn.danger {
+            background: rgba(248, 113, 113, 0.14);
+            border-color: rgba(248, 113, 113, 0.35);
+            color: var(--danger);
+        }
+
+        .btn.danger:hover {
+            background: rgba(248, 113, 113, 0.24);
+        }
+
+        .toggle-group {
+            display: inline-flex;
+            background: #0d0d10;
+            border: 1px solid var(--border-subtle);
+            border-radius: 10px;
+            padding: 3px;
+            gap: 3px;
+        }
+
+        .toggle-opt {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            padding: 6px 12px;
+            border-radius: 7px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .toggle-opt.active {
+            background: var(--accent);
+            color: #06131c;
+        }
+
+        .room-code-box {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            background: rgba(56, 189, 248, 0.1);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            border-radius: 12px;
+            padding: 10px 16px;
+        }
+
+        .room-code-val {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 1.5rem;
+            font-weight: 800;
+            letter-spacing: 0.2em;
+            color: #7dd3fc;
+        }
+
+        .list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .list-item {
+            background: var(--surface-bg);
+            border: 1px solid var(--border-subtle);
+            border-radius: 12px;
+            padding: 12px 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .peer-name {
+            font-weight: 650;
+            font-size: 0.94rem;
+        }
+
+        .peer-meta {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+
+        .pill {
+            font-size: 0.74rem;
+            font-weight: 650;
+            padding: 3px 9px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.08);
+            color: #d4d4d8;
+        }
+
+        .pill.host {
+            background: rgba(56, 189, 248, 0.16);
+            color: #7dd3fc;
+        }
+
+        .pill.latency {
+            background: rgba(74, 222, 128, 0.14);
+            color: #4ade80;
+            font-family: monospace;
+        }
+
+        .quick-apps {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            background: #18181f;
+            border: 1px solid var(--border-strong);
+            border-radius: 12px;
+            padding: 12px 16px;
+            font-size: 0.86rem;
+            color: var(--text-color);
+            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+            opacity: 0;
+            transform: translateY(10px);
+            pointer-events: none;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+            z-index: 999;
+        }
+
+        .toast.show {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <div class="topbar">
+            <div class="topbar-left">
+                <a id="wt-home-link" class="home-btn" title="Home">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                        <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                    </svg>
+                </a>
+                <div class="title-wrap">
+                    <h1>
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="2" y="4" width="13" height="10" rx="2"></rect>
+                            <path d="M8 14v3M5 17h6"></path>
+                            <rect x="11" y="10" width="11" height="9" rx="2" fill="#0a0a0c"></rect>
+                            <polygon points="15.2 13 18.2 14.5 15.2 16" fill="#38bdf8" stroke="none"></polygon>
+                        </svg>
+                        Watch Together
+                    </h1>
+                    <p id="wt-device-identity">Detecting device...</p>
+                </div>
+            </div>
+            <span class="status-badge muted" id="wt-status-badge"><span class="dot"></span><span id="wt-status-text">Not Paired</span></span>
+        </div>
+
+        <!-- ACTIVE ROOM PANEL -->
+        <div class="card" id="wt-active-card" style="display: none;">
+            <h2>
+                <span id="wt-active-title">Active Room</span>
+                <button class="btn danger" onclick="leaveWatchRoom()">Leave Room</button>
+            </h2>
+
+            <div class="row">
+                <div class="room-code-box" id="wt-room-code-wrap" style="display: none;">
+                    <span class="sub" style="color: #bae6fd;">Room Code</span>
+                    <span class="room-code-val" id="wt-room-code">----</span>
+                </div>
+                <div id="wt-host-controls" style="display: none; align-items: center; gap: 14px; flex-wrap: wrap;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span class="sub">Control Mode</span>
+                        <div class="toggle-group">
+                            <button class="toggle-opt" id="wt-active-mode-shared" onclick="setActiveControlMode('shared')">Shared</button>
+                            <button class="toggle-opt" id="wt-active-mode-host" onclick="setActiveControlMode('host-only')">Host Only</button>
+                        </div>
+                    </div>
+                    <label style="display: inline-flex; align-items: center; gap: 7px; font-size: 0.84rem; cursor: pointer;">
+                        <input type="checkbox" id="wt-active-autosync-url" checked onchange="setActiveAutoSyncUrl()">
+                        Auto-Sync URLs
+                    </label>
+                </div>
+                <div id="wt-client-meta" class="sub" style="display: none;"></div>
+            </div>
+
+            <div>
+                <div class="sub" style="margin-bottom: 8px;">Paired Devices</div>
+                <div class="list" id="wt-peers-list"></div>
+            </div>
+
+            <div>
+                <div class="sub" style="margin-bottom: 8px;">Watch Together Now</div>
+                <div class="quick-apps">
+                    <button class="btn" onclick="launchSyncedApp('https://www.youtube.com/tv', 'tv')">YouTube TV</button>
+                    <button class="btn" onclick="launchSyncedApp('https://www.netflix.com', '')">Netflix</button>
+                    <button class="btn" onclick="launchSyncedApp('https://www.hulu.com', '')">Hulu</button>
+                    <button class="btn" onclick="launchSyncedApp('https://www.amazon.com/gp/video/storefront', '')">Prime Video</button>
+                    <button class="btn" onclick="launchSyncedApp('https://www.crunchyroll.com', '')">Crunchyroll</button>
+                    <button class="btn" onclick="launchSyncedApp('https://www.twitch.tv', '')">Twitch</button>
+                </div>
+                <div class="row" style="margin-top: 10px;">
+                    <input type="url" id="wt-custom-url" class="input" style="flex: 1; min-width: 240px;" placeholder="Or paste any video URL (e.g. Jellyfin, YouTube)..." onkeydown="if(event.key==='Enter') launchCustomSyncedUrl()">
+                    <button class="btn primary" onclick="launchCustomSyncedUrl()">Open on All</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid-2" id="wt-setup-grid">
+            <!-- HOST A ROOM -->
+            <div class="card">
+                <h2>Host a Room</h2>
+                <span class="sub">Start a Watch Together room on your local network. Nearby StreamingDevice hosts will discover it automatically.</span>
+
+                <div class="row">
+                    <span class="sub">Control Mode</span>
+                    <div class="toggle-group">
+                        <button class="toggle-opt active" id="wt-host-mode-shared" onclick="selectHostMode('shared')">Shared Control</button>
+                        <button class="toggle-opt" id="wt-host-mode-host" onclick="selectHostMode('host-only')">Host Only</button>
+                    </div>
+                </div>
+
+                <div class="row">
+                    <span class="sub">Room Code (optional PIN)</span>
+                    <input type="text" id="wt-host-pin" class="input" style="width: 140px; text-align: center; font-family: monospace; letter-spacing: 0.14em;" maxlength="6" placeholder="Auto 4-digit">
+                </div>
+
+                <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; cursor: pointer;">
+                    <input type="checkbox" id="wt-host-autosync-url" checked>
+                    Automatically open the same URL on paired devices
+                </label>
+
+                <div style="margin-top: auto; padding-top: 6px;">
+                    <button class="btn primary" style="width: 100%;" onclick="startHostingRoom()">Start Hosting Room</button>
+                </div>
+            </div>
+
+            <!-- JOIN NEARBY ROOM -->
+            <div class="card">
+                <h2>
+                    <span>Nearby Rooms on LAN</span>
+                    <span class="sub" id="wt-scan-label">Scanning...</span>
+                </h2>
+                <div class="list" id="wt-discovered-list">
+                    <div class="sub">No rooms detected on this network yet. Start hosting on another device, or join by IP below.</div>
+                </div>
+
+                <div style="border-top: 1px solid var(--border-subtle); padding-top: 12px; margin-top: auto; display: flex; flex-direction: column; gap: 8px;">
+                    <span class="sub">Join by IP Address</span>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <input type="text" id="wt-join-ip" class="input" style="flex: 1; min-width: 140px;" placeholder="Host IP (e.g. 192.168.1.42)">
+                        <input type="text" id="wt-join-code" class="input" style="width: 110px; text-align: center; font-family: monospace;" maxlength="8" placeholder="PIN">
+                        <button class="btn primary" onclick="joinByManualIp()">Join</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="wt-toast"></div>
+
+    <script>
+        document.getElementById('wt-home-link').href = window.__HOST_HOME_URL;
+        if (window.__HOST_APP_DIR) {
+            const c = document.createElement('script');
+            c.src = `file://${encodeURI(window.__HOST_APP_DIR + '/controller.js')}`;
+            document.body.appendChild(c);
+        }
+    </script>
+    <script src="watch-together.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "id": "watch-together",
+  "name": "Watch Together",
+  "category": "Social & Sync",
+  "version": "1.0.0",
+  "author": "Rowe Network",
+  "description": "Pair StreamingDevice hosts on the same local network to watch the same video in tight sync. Playing, pausing, seeking, or switching videos on one device stays synced across all paired devices.",
+  "svgIcon": "sync",
+  "brand": "#38bdf8",
+  "capabilities": ["watch-sync"],
+  "tags": ["LAN Sync", "Multi-Device", "Watch Party", "Low Latency"],
+  "type": "page",
+  "entryPage": "watch-together.html",
+  "files": [
+    "watch-together.html",
+    "watch-together.js"
+  ],
+  "homeApp": {
+    "id": "plugin_watch_together",
+    "name": "Watch Together",
+    "brand": "#38bdf8",
+    "svgIcon": "sync"
+  }
+}
