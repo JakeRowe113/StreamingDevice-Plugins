@@ -19,12 +19,17 @@
     };
 
     let cfg = loadConfig();
+    let currentStep = 'step-mode';
+    let ripMode = 'movie'; // 'movie' | 'tv'
     let movieFormat = 'b'; // 'b' = Blu-Ray 1080p, 'd' = DVD 480p
-    let activeJob = null; // { proc, cancelled }
+    let tvFilter = '1';    // '1' = 15-35m, '2' = 35-65m, '3' = all
+    let activeJob = null;
     let discReady = false;
+    let discDisplayLabel = 'No disc inserted';
     let lastDiscMediaKey = '';
     let tools = { makemkv: null, handbrake: null, ffprobe: null };
     let logLines = [];
+    let toastTimer = null;
 
     function loadConfig() {
         try {
@@ -35,9 +40,20 @@
     }
 
     function persistConfig() {
-        try {
-            localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(cfg));
-        } catch (e) {}
+        try { localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(cfg)); } catch (e) {}
+    }
+
+    function escapeHtml(s) {
+        return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function showToast(msg) {
+        const el = document.getElementById('rip-toast');
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
     }
 
     function runCmd(bin, args, timeout = 5000) {
@@ -60,6 +76,180 @@
         return null;
     }
 
+    // === WIZARD NAVIGATION ===
+    window.goStep = function (nextId) {
+        const prevEl = document.getElementById(currentStep);
+        const nextEl = document.getElementById(nextId);
+        if (!nextEl) return;
+        if (prevEl && prevEl !== nextEl) {
+            prevEl.classList.remove('active');
+            prevEl.classList.add('exit-up');
+            setTimeout(() => prevEl.classList.remove('exit-up'), 380);
+        }
+        currentStep = nextId;
+        nextEl.classList.remove('exit-up');
+        requestAnimationFrame(() => nextEl.classList.add('active'));
+
+        // Auto-focus input on text steps if using keyboard/mouse
+        setTimeout(() => {
+            const inp = nextEl.querySelector('input.hero-input');
+            if (inp && !document.body.classList.contains('gp-nav-active')) {
+                try { inp.focus(); } catch (e) {}
+            }
+        }, 120);
+
+        if (nextId === 'step-confirm') renderConfirmSummary();
+    };
+
+    window.chooseRipMode = function (mode) {
+        ripMode = mode === 'tv' ? 'tv' : 'movie';
+        window.goStep(ripMode === 'movie' ? 'step-movie-title' : 'step-tv-show');
+    };
+
+    window.nextFromMovieTitle = function () {
+        const val = (document.getElementById('movie-title')?.value || '').trim();
+        if (!val) { showToast('Enter a movie title first.'); return; }
+        window.goStep('step-movie-year');
+    };
+
+    window.nextFromMovieYear = function () {
+        const val = (document.getElementById('movie-year')?.value || '').trim();
+        if (!val) { showToast('Enter the release year.'); return; }
+        document.getElementById('fmt-bluray')?.classList.toggle('selected', movieFormat === 'b');
+        document.getElementById('fmt-dvd')?.classList.toggle('selected', movieFormat === 'd');
+        window.goStep('step-movie-format');
+    };
+
+    window.chooseMovieFormat = function (fmt) {
+        movieFormat = fmt === 'd' ? 'd' : 'b';
+        window.goStep('step-confirm');
+    };
+
+    window.nextFromTvShow = function () {
+        const val = (document.getElementById('tv-show')?.value || '').trim();
+        if (!val) { showToast('Enter a TV show name first.'); return; }
+        window.goStep('step-tv-season');
+    };
+
+    window.nextFromTvSeason = function () {
+        const show = (document.getElementById('tv-show')?.value || '').trim();
+        const season = (document.getElementById('tv-season')?.value || '').trim();
+        if (!/^\d+$/.test(season)) { showToast('Enter a numeric season number.'); return; }
+        const seasonFolder = path.join(cfg.tvLib, show, `Season ${parseInt(season, 10)}`);
+        const autoEp = detectNextEpisode(seasonFolder, season);
+        const epInput = document.getElementById('tv-start-ep');
+        const epHint = document.getElementById('tv-ep-hint');
+        if (epInput) {
+            epInput.value = String(autoEp);
+            epInput.placeholder = String(autoEp);
+        }
+        if (epHint) {
+            epHint.textContent = autoEp > 1
+                ? `Detected episodes up to E${String(autoEp - 1).padStart(2, '0')} in ${seasonFolder}`
+                : `Starting fresh in Season ${parseInt(season, 10)}`;
+        }
+        window.goStep('step-tv-ep');
+    };
+
+    window.nextFromTvEp = function () {
+        const ep = (document.getElementById('tv-start-ep')?.value || '').trim();
+        if (ep && !/^\d+$/.test(ep)) { showToast('Episode must be a number.'); return; }
+        ['1', '2', '3'].forEach(k => document.getElementById(`tv-flt-${k}`)?.classList.toggle('selected', tvFilter === k));
+        window.goStep('step-tv-filter');
+    };
+
+    window.chooseTvFilter = function (flt) {
+        tvFilter = ['1', '2', '3'].includes(flt) ? flt : '1';
+        window.goStep('step-confirm');
+    };
+
+    window.backFromConfirm = function () {
+        window.goStep(ripMode === 'movie' ? 'step-movie-format' : 'step-tv-filter');
+    };
+
+    function renderConfirmSummary() {
+        const box = document.getElementById('confirm-summary');
+        const heading = document.getElementById('confirm-heading');
+        const eyebrow = document.getElementById('confirm-eyebrow');
+        if (!box) return;
+
+        const rows = [];
+        if (ripMode === 'movie') {
+            const movie = (document.getElementById('movie-title')?.value || '').trim();
+            const year = (document.getElementById('movie-year')?.value || '').trim();
+            const quality = movieFormat === 'b' ? '- 1080p' : '- 480p';
+            const formatted = `${movie} ${year} ${quality}`.replace(/\s+/g, ' ').trim().toLowerCase().replace(/_/g, ' ');
+            if (eyebrow) eyebrow.textContent = 'Ready to Rip • Movie';
+            if (heading) heading.textContent = movie || 'Confirm Movie';
+            rows.push(['Output', `${formatted}.mkv`]);
+            rows.push(['Format', movieFormat === 'b' ? 'Blu-Ray (1080p) • MKV + All Subtitles' : 'DVD (480p) • MKV + All Subtitles']);
+            rows.push(['Library', path.join(cfg.movieLib, year)]);
+        } else {
+            const show = (document.getElementById('tv-show')?.value || '').trim();
+            const seasonNum = parseInt(document.getElementById('tv-season')?.value || '1', 10);
+            const seasonFolder = path.join(cfg.tvLib, show, `Season ${seasonNum}`);
+            const epRaw = (document.getElementById('tv-start-ep')?.value || '').trim();
+            const epNum = /^\d+$/.test(epRaw) ? parseInt(epRaw, 10) : detectNextEpisode(seasonFolder, seasonNum);
+            const sPad = String(seasonNum).padStart(2, '0');
+            const ePad = String(epNum).padStart(2, '0');
+            const filterLabels = { '1': 'Half-hour (15–35 min)', '2': 'Hour-long (35–65 min)', '3': 'All tracks' };
+            if (eyebrow) eyebrow.textContent = 'Ready to Rip • TV Show';
+            if (heading) heading.textContent = `${show} — Season ${seasonNum}`;
+            rows.push(['Output', `${show} - S${sPad}E${ePad}.mkv ...`]);
+            rows.push(['Filter', filterLabels[tvFilter] || 'Half-hour']);
+            rows.push(['Library', seasonFolder]);
+        }
+        rows.push(['Disc', discReady ? discDisplayLabel : 'No disc detected']);
+        rows.push(['Temp Dir', getActiveTempDir()]);
+
+        box.innerHTML = rows.map(([k, v]) => `
+            <div class="summary-row">
+                <span class="summary-k">${escapeHtml(k)}</span>
+                <span class="summary-v">${escapeHtml(v)}</span>
+            </div>
+        `).join('');
+        updateStartButtonState();
+    }
+
+    function updateStartButtonState() {
+        const btn = document.getElementById('btn-start-rip');
+        if (!btn) return;
+        const busy = Boolean(activeJob);
+        const missingTools = !tools.makemkv || !tools.handbrake;
+        const canStart = !busy && !missingTools && discReady;
+        btn.disabled = !canStart;
+        btn.textContent = busy
+            ? 'Ripping...'
+            : (missingTools ? 'Install Tools in Settings (⚙)' : (discReady ? 'Start Rip' : 'Insert a Disc to Start'));
+    }
+
+    // === SETTINGS OVERLAY ===
+    window.openRipSettings = function () {
+        const el = document.getElementById('rip-settings-overlay');
+        if (el) el.classList.add('open');
+        syncPathsForm();
+        loadMakeMkvKeyUi();
+        detectTools();
+        refreshDriveAndSpace();
+    };
+
+    window.closeRipSettings = function () {
+        const el = document.getElementById('rip-settings-overlay');
+        if (el) el.classList.remove('open');
+        if (currentStep === 'step-confirm') renderConfirmSummary();
+    };
+
+    window.toggleRipLogs = function () {
+        const box = document.getElementById('rip-log-box');
+        const btn = document.getElementById('btn-toggle-logs');
+        if (!box || !btn) return;
+        const showing = box.style.display !== 'none';
+        box.style.display = showing ? 'none' : 'block';
+        btn.textContent = showing ? 'Show Logs' : 'Hide Logs';
+        if (!showing) box.scrollTop = box.scrollHeight;
+    };
+
+    // === TOOLS & DRIVE DETECTION ===
     async function detectTools() {
         const [makemkv, handbrake, ffprobe] = await Promise.all([
             whichBin(['makemkvcon', 'makemkv.makemkvcon']),
@@ -85,29 +275,7 @@
         if (hbStatus) hbStatus.textContent = handbrake ? `Installed (${handbrake})${ffprobe ? ' • ffprobe ready' : ' • ffprobe missing'}` : 'Not installed';
         if (mkvBtn) mkvBtn.textContent = makemkv ? 'Update' : 'Install';
         if (hbBtn) hbBtn.textContent = handbrake ? 'Update' : 'Install';
-
-        updateStartButtonsState();
-    }
-
-    function updateStartButtonsState() {
-        const movieBtn = document.getElementById('btn-start-movie');
-        const tvBtn = document.getElementById('btn-start-tv');
-        const busy = Boolean(activeJob);
-        const missingTools = !tools.makemkv || !tools.handbrake;
-        const canStart = !busy && !missingTools && discReady;
-
-        if (movieBtn) {
-            movieBtn.disabled = !canStart;
-            movieBtn.textContent = busy
-                ? 'Ripping...'
-                : (missingTools ? 'Install Tools First' : (discReady ? 'Start Movie Rip' : 'Insert a Disc to Start'));
-        }
-        if (tvBtn) {
-            tvBtn.disabled = !canStart;
-            tvBtn.textContent = busy
-                ? 'Ripping...'
-                : (missingTools ? 'Install Tools First' : (discReady ? 'Start TV Rip' : 'Insert a Disc to Start'));
-        }
+        updateStartButtonState();
     }
 
     function getActiveTempDir() {
@@ -139,11 +307,11 @@
 
         if (!dev) {
             discReady = false;
+            discDisplayLabel = 'No optical drive';
             lastDiscMediaKey = '';
-            if (badge) badge.className = 'badge';
-            if (text) text.textContent = 'No optical drive';
+            if (badge) badge.className = 'disc-pill';
+            if (text) text.textContent = discDisplayLabel;
         } else {
-            // Query kernel udev properties directly — accurate in real time for tray/media state
             const udevRes = await runCmd('udevadm', ['info', '--query=property', `--name=${dev}`], 2500);
             const props = {};
             if (udevRes.ok && udevRes.stdout) {
@@ -167,23 +335,23 @@
 
             discReady = hasMedia;
             if (hasMedia) {
-                const display = label
+                discDisplayLabel = label
                     ? (mediaType ? `${label} (${mediaType})` : label)
                     : (mediaType ? `${mediaType} Disc` : 'Disc inserted');
-                if (badge) badge.className = 'badge ready';
-                if (text) text.textContent = display;
+                if (badge) badge.className = 'disc-pill ready';
+                if (text) text.textContent = discDisplayLabel;
 
-                // Auto-select Blu-Ray vs DVD format when a new disc is inserted
                 const mediaKey = `${label}|${mediaType}`;
                 if (mediaKey !== lastDiscMediaKey) {
                     lastDiscMediaKey = mediaKey;
-                    if (mediaType === 'Blu-Ray') window.selectMovieFormat('b');
-                    else if (mediaType === 'DVD') window.selectMovieFormat('d');
+                    if (mediaType === 'Blu-Ray') movieFormat = 'b';
+                    else if (mediaType === 'DVD') movieFormat = 'd';
                 }
             } else {
                 lastDiscMediaKey = '';
-                if (badge) badge.className = 'badge warn';
-                if (text) text.textContent = 'No disc inserted';
+                discDisplayLabel = 'No disc inserted';
+                if (badge) badge.className = 'disc-pill warn';
+                if (text) text.textContent = discDisplayLabel;
             }
         }
 
@@ -191,30 +359,31 @@
         const free = await getFreeSpaceStr(tempDir);
         const sumEl = document.getElementById('rip-temp-summary');
         const tempBtn = document.getElementById('rip-btn-temp');
-        if (sumEl) sumEl.textContent = `Temp: ${tempDir} (${free})`;
+        if (sumEl) sumEl.textContent = `Active temp: ${tempDir} (${free})`;
         if (tempBtn) tempBtn.textContent = cfg.useAltTemp ? 'Temp: Alt' : 'Temp: Main';
 
-        updateStartButtonsState();
+        if (currentStep === 'step-confirm') renderConfirmSummary();
+        else updateStartButtonState();
     }
 
-    function appendLog(line) {
+    function appendLog(line, toSettings = false) {
         if (!line) return;
         logLines.push(line);
         if (logLines.length > 260) logLines = logLines.slice(-260);
-        const pre = document.getElementById('rip-log-box');
+        const pre = document.getElementById(toSettings ? 'settings-tool-log' : 'rip-log-box');
         if (pre) {
             pre.textContent = logLines.join('\n');
             pre.scrollTop = pre.scrollHeight;
         }
     }
 
-    function setProgress(stepText, pct) {
-        const panel = document.getElementById('panel-progress');
-        const title = document.getElementById('rip-step-title');
+    function setProgress(eyebrow, title, pct) {
+        const eyeEl = document.getElementById('rip-step-eyebrow');
+        const titleEl = document.getElementById('rip-step-title');
         const pctEl = document.getElementById('rip-pct-label');
         const fill = document.getElementById('rip-progress-fill');
-        if (panel) panel.style.display = 'flex';
-        if (title && stepText) title.textContent = stepText;
+        if (eyeEl && eyebrow) eyeEl.textContent = eyebrow;
+        if (titleEl && title) titleEl.textContent = title;
         if (typeof pct === 'number' && Number.isFinite(pct)) {
             const clamped = Math.max(0, Math.min(100, pct));
             if (pctEl) pctEl.textContent = `${clamped.toFixed(1)}%`;
@@ -222,28 +391,29 @@
         }
     }
 
-    function setResultBanner(kind, message) {
-        const el = document.getElementById('rip-result-banner');
-        if (!el) return;
-        if (!kind) {
-            el.className = 'result-banner';
-            el.textContent = '';
-            return;
+    function showDoneScreen(isSuccess, title, subtitle) {
+        const circle = document.getElementById('done-icon-circle');
+        const eyebrow = document.getElementById('done-eyebrow');
+        const titleEl = document.getElementById('done-title');
+        const subEl = document.getElementById('done-sub');
+        if (circle) {
+            circle.className = `result-circle ${isSuccess ? 'success' : 'error'}`;
+            circle.innerHTML = isSuccess
+                ? '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>'
+                : '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
         }
-        el.className = `result-banner ${kind}`;
-        el.textContent = message;
+        if (eyebrow) eyebrow.textContent = isSuccess ? 'Finished' : 'Rip Stopped';
+        if (titleEl) titleEl.textContent = title;
+        if (subEl) subEl.textContent = subtitle || '';
+        window.goStep('step-done');
     }
 
     function setBusy(busy) {
-        ['rip-btn-temp', 'rip-btn-eject', 'btn-install-all-tools', 'btn-install-makemkv', 'btn-install-handbrake'].forEach(id => {
+        ['rip-btn-eject', 'rip-btn-settings', 'rip-btn-temp', 'btn-install-all-tools', 'btn-install-makemkv', 'btn-install-handbrake'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.disabled = busy;
         });
-        const cancelBtn = document.getElementById('btn-cancel-rip');
-        if (cancelBtn) cancelBtn.style.display = busy ? '' : 'none';
-        const discArt = document.getElementById('rip-disc-art');
-        if (discArt) discArt.classList.toggle('is-ripping', Boolean(busy));
-        updateStartButtonsState();
+        updateStartButtonState();
     }
 
     function spawnTracked(bin, args, onLine) {
@@ -347,114 +517,16 @@
         return res.ok;
     }
 
-    // --- UI Actions ---
-    window.switchRipTab = function (tab) {
-        const titles = { movie: 'Movie', tv: 'TV Show', paths: 'Paths & Tools' };
-        const heading = document.getElementById('rip-view-heading');
-        if (heading) heading.textContent = titles[tab] || 'RipDisc';
-        ['movie', 'tv', 'paths'].forEach(t => {
-            const btn = document.getElementById(`tab-${t}`);
-            const panel = document.getElementById(`panel-${t}`);
-            if (btn) btn.classList.toggle('active', t === tab);
-            if (panel) panel.style.display = t === tab ? 'flex' : 'none';
-        });
-    };
-
-    window.selectMovieFormat = function (fmt) {
-        movieFormat = fmt === 'd' ? 'd' : 'b';
-        document.getElementById('fmt-bluray')?.classList.toggle('active', movieFormat === 'b');
-        document.getElementById('fmt-dvd')?.classList.toggle('active', movieFormat === 'd');
-        window.updateMoviePreview();
-    };
-
-    window.updateMoviePreview = function () {
-        const movie = (document.getElementById('movie-title')?.value || '').trim();
-        const year = (document.getElementById('movie-year')?.value || '').trim();
-        const quality = movieFormat === 'b' ? '- 1080p' : '- 480p';
-        const fileEl = document.getElementById('movie-preview-file');
-        const destEl = document.getElementById('movie-preview-dest');
-        if (!movie) {
-            if (fileEl) fileEl.textContent = 'Enter a movie title';
-            if (destEl) destEl.textContent = cfg.movieLib;
-            return;
-        }
-        const formatted = `${movie} ${year} ${quality}`.replace(/\s+/g, ' ').trim().toLowerCase().replace(/_/g, ' ');
-        if (fileEl) fileEl.textContent = `${formatted}.mkv`;
-        if (destEl) destEl.textContent = year ? path.join(cfg.movieLib, year) : cfg.movieLib;
-    };
-
-    window.onTvMetaChange = function () {
-        const show = (document.getElementById('tv-show')?.value || '').trim();
-        const season = (document.getElementById('tv-season')?.value || '').trim();
-        const epInput = document.getElementById('tv-start-ep');
-        if (show && season && /^\d+$/.test(season) && epInput) {
-            const seasonFolder = path.join(cfg.tvLib, show, `Season ${parseInt(season, 10)}`);
-            const nextEp = detectNextEpisode(seasonFolder, season);
-            epInput.placeholder = `Auto (${nextEp})`;
-        }
-        window.updateTvPreview();
-    };
-
-    window.updateTvPreview = function () {
-        const show = (document.getElementById('tv-show')?.value || '').trim();
-        const seasonRaw = (document.getElementById('tv-season')?.value || '').trim();
-        const epRaw = (document.getElementById('tv-start-ep')?.value || '').trim();
-        const fileEl = document.getElementById('tv-preview-file');
-        const destEl = document.getElementById('tv-preview-dest');
-        if (!show || !/^\d+$/.test(seasonRaw)) {
-            if (fileEl) fileEl.textContent = 'Enter show name and season number';
-            if (destEl) destEl.textContent = cfg.tvLib;
-            return;
-        }
-        const seasonNum = parseInt(seasonRaw, 10);
-        const seasonFolder = path.join(cfg.tvLib, show, `Season ${seasonNum}`);
-        const epNum = /^\d+$/.test(epRaw) ? parseInt(epRaw, 10) : detectNextEpisode(seasonFolder, seasonNum);
-        const sPad = String(seasonNum).padStart(2, '0');
-        const ePad = String(epNum).padStart(2, '0');
-        if (fileEl) fileEl.textContent = `${show} - S${sPad}E${ePad}.mkv ...`;
-        if (destEl) destEl.textContent = seasonFolder;
+    window.ejectOpticalDisc = async function () {
+        const ok = await doEjectDisc();
+        showToast(ok ? 'Disc ejected' : 'Could not eject disc');
     };
 
     window.toggleTempDrive = function () {
         cfg.useAltTemp = !cfg.useAltTemp;
         persistConfig();
         refreshDriveAndSpace();
-    };
-
-    window.ejectOpticalDisc = async function () {
-        await doEjectDisc();
-    };
-
-    window.saveRipPaths = function () {
-        cfg.movieLib = (document.getElementById('cfg-movie-lib')?.value || '').trim() || DEFAULT_CONFIG.movieLib;
-        cfg.tvLib = (document.getElementById('cfg-tv-lib')?.value || '').trim() || DEFAULT_CONFIG.tvLib;
-        cfg.tempMain = (document.getElementById('cfg-temp-main')?.value || '').trim() || DEFAULT_CONFIG.tempMain;
-        cfg.tempAlt = (document.getElementById('cfg-temp-alt')?.value || '').trim() || DEFAULT_CONFIG.tempAlt;
-        persistConfig();
-        window.updateMoviePreview();
-        window.updateTvPreview();
-        refreshDriveAndSpace();
-        setProgress('Paths Saved', 100);
-        setResultBanner('success', 'Library and temporary directory paths saved.');
-        setBusy(false);
-    };
-
-    window.resetRipPaths = function () {
-        cfg = Object.assign({}, DEFAULT_CONFIG);
-        persistConfig();
-        syncPathsForm();
-        window.updateMoviePreview();
-        window.updateTvPreview();
-        refreshDriveAndSpace();
-    };
-
-    window.cancelActiveRip = function () {
-        if (!activeJob) return;
-        activeJob.cancelled = true;
-        if (activeJob.proc) {
-            try { activeJob.proc.kill('SIGTERM'); } catch (e) {}
-        }
-        appendLog('! Rip cancelled by user.');
+        showToast(`Temp drive set to ${cfg.useAltTemp ? 'Alt' : 'Main'}`);
     };
 
     function syncPathsForm() {
@@ -465,7 +537,45 @@
         setVal('cfg-temp-alt', cfg.tempAlt);
     }
 
-    // --- MakeMKV Key Management ---
+    window.saveRipPaths = function () {
+        cfg.movieLib = (document.getElementById('cfg-movie-lib')?.value || '').trim() || DEFAULT_CONFIG.movieLib;
+        cfg.tvLib = (document.getElementById('cfg-tv-lib')?.value || '').trim() || DEFAULT_CONFIG.tvLib;
+        cfg.tempMain = (document.getElementById('cfg-temp-main')?.value || '').trim() || DEFAULT_CONFIG.tempMain;
+        cfg.tempAlt = (document.getElementById('cfg-temp-alt')?.value || '').trim() || DEFAULT_CONFIG.tempAlt;
+        persistConfig();
+        refreshDriveAndSpace();
+        showToast('Library & temp paths saved');
+    };
+
+    window.resetRipPaths = function () {
+        cfg = Object.assign({}, DEFAULT_CONFIG);
+        persistConfig();
+        syncPathsForm();
+        refreshDriveAndSpace();
+        showToast('Paths reset to defaults');
+    };
+
+    window.cancelActiveRip = function () {
+        if (ipcRenderer) {
+            ipcRenderer.invoke('rip-disc-cancel').catch(() => {});
+        }
+    };
+
+    window.ripAnotherDisc = async function () {
+        if (ipcRenderer) {
+            await ipcRenderer.invoke('rip-disc-clear-done').catch(() => {});
+        }
+        window.goStep('step-mode');
+    };
+
+    window.finishAndGoHome = async function () {
+        if (ipcRenderer) {
+            await ipcRenderer.invoke('rip-disc-clear-done').catch(() => {});
+        }
+        window.location.href = window.__HOST_HOME_URL;
+    };
+
+    // === MAKEMKV KEY ===
     function getMakeMkvConfPaths() {
         const home = os.homedir();
         const paths = [path.join(home, '.MakeMKV', 'settings.conf')];
@@ -514,9 +624,8 @@
         const key = input.value.trim().replace(/["\r\n]/g, '');
         input.value = key;
 
-        const targets = getMakeMkvConfPaths();
         let written = 0;
-        for (const confPath of targets) {
+        for (const confPath of getMakeMkvConfPaths()) {
             try {
                 fs.mkdirSync(path.dirname(confPath), { recursive: true, mode: 0o700 });
                 let content = fs.existsSync(confPath) ? fs.readFileSync(confPath, 'utf8') : '';
@@ -530,15 +639,8 @@
                 written++;
             } catch (e) {}
         }
-
         loadMakeMkvKeyUi();
-        setProgress('MakeMKV Key', 100);
-        if (written > 0) {
-            setResultBanner('success', key ? `MakeMKV key saved (${written} config file${written === 1 ? '' : 's'} updated).` : 'MakeMKV key cleared.');
-        } else {
-            setResultBanner('error', 'Failed to write MakeMKV settings.conf.');
-        }
-        setBusy(false);
+        showToast(written > 0 ? (key ? 'MakeMKV key saved' : 'MakeMKV key cleared') : 'Failed to write MakeMKV settings.conf');
     };
 
     function fetchHttpsText(url, redirectsLeft = 4) {
@@ -548,8 +650,7 @@
             }, (res) => {
                 if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
                     res.resume();
-                    const nextUrl = new URL(res.headers.location, url).toString();
-                    fetchHttpsText(nextUrl, redirectsLeft - 1).then(resolve, reject);
+                    fetchHttpsText(new URL(res.headers.location, url).toString(), redirectsLeft - 1).then(resolve, reject);
                     return;
                 }
                 if (res.statusCode < 200 || res.statusCode >= 300) {
@@ -574,47 +675,35 @@
         const btn = document.getElementById('btn-fetch-makemkv-key');
         const input = document.getElementById('cfg-makemkv-key');
         if (btn) { btn.disabled = true; btn.textContent = 'Fetching...'; }
-        setProgress('Fetching Latest MakeMKV Beta Key...', 35);
-        setResultBanner('', '');
-
         try {
             const html = await fetchHttpsText('https://forum.makemkv.com/forum/viewtopic.php?f=5&t=1053');
             const codeMatch = html.match(/<code[^>]*>\s*(T-[A-Za-z0-9@_+=-]{40,100})\s*<\/code>/i);
             const fallbackMatch = !codeMatch ? html.match(/\b(T-[A-Za-z0-9@_+=-]{50,100})\b/) : null;
             const key = (codeMatch && codeMatch[1]) || (fallbackMatch && fallbackMatch[1]) || '';
-            if (!key) {
-                throw new Error('Could not find a beta key on the MakeMKV forum page (the key may be pending renewal).');
-            }
+            if (!key) throw new Error('Beta key not found on MakeMKV forum (may be pending renewal).');
             if (input) input.value = key;
             window.saveMakeMkvKey();
-            appendLog(`✓ Pulled latest MakeMKV beta key from forum.makemkv.com`);
-            setResultBanner('success', '✓ Pulled and saved the latest MakeMKV beta key.');
+            showToast('Pulled & saved latest MakeMKV beta key');
         } catch (err) {
-            setProgress('Fetch Failed', 0);
-            setResultBanner('error', err.message || 'Could not fetch MakeMKV beta key.');
+            showToast(err.message || 'Could not fetch MakeMKV beta key');
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = 'Fetch Latest Key'; }
         }
     };
 
-    // --- Install / Update MakeMKV & HandBrakeCLI ---
+    // === INSTALL / UPDATE TOOLS ===
     window.installOrUpdateTool = async function (action) {
         if (activeJob) return;
-        const labels = {
-            'install-makemkv': 'Installing / Updating MakeMKV...',
-            'install-handbrake': 'Installing / Updating HandBrakeCLI & ffprobe...',
-            'install-all': 'Installing / Updating MakeMKV & HandBrakeCLI...'
-        };
+        const toolLog = document.getElementById('settings-tool-log');
+        if (toolLog) { toolLog.style.display = 'block'; toolLog.textContent = ''; }
         logLines = [];
-        setResultBanner('', '');
         activeJob = { proc: null, cancelled: false };
         setBusy(true);
-        setProgress(labels[action] || 'Updating tools...', 15);
-        appendLog(labels[action] || action);
+        appendLog(`Running ${action}...`, true);
 
         const onHelperLog = (_e, payload) => {
             if (payload && payload.pluginId === 'rip-disc' && payload.line) {
-                appendLog(payload.line);
+                appendLog(payload.line, true);
             }
         };
         if (ipcRenderer) ipcRenderer.on('plugin-helper-log', onHelperLog);
@@ -627,16 +716,16 @@
                 args: [action]
             });
             if (res && res.ok) {
-                setProgress('Tools Ready', 100);
-                setResultBanner('success', '✓ Tools installed / updated successfully.');
+                appendLog('✓ Complete.', true);
+                showToast('Tools installed / updated');
             } else {
-                const errText = (res && (res.stderr || res.stdout)) || 'Permission denied. Re-run install.sh to authorize rip-disc-helper.sh in sudoers.';
-                appendLog(errText);
-                setResultBanner('error', errText.split('\n')[0]);
+                const msg = (res && (res.stderr || res.stdout)) || 'Permission denied. Re-run install.sh to authorize rip-disc-helper.sh.';
+                appendLog(msg, true);
+                showToast(msg.split('\n')[0]);
             }
         } catch (err) {
-            appendLog(`✗ ${err.message}`);
-            setResultBanner('error', err.message || 'Tool install/update failed.');
+            appendLog(`✗ ${err.message}`, true);
+            showToast(err.message || 'Tool install failed');
         } finally {
             if (ipcRenderer) ipcRenderer.removeListener('plugin-helper-log', onHelperLog);
             activeJob = null;
@@ -645,259 +734,93 @@
         }
     };
 
-    // --- Rip Pipelines ---
-    window.startMovieRip = async function () {
-        if (activeJob) return;
-        const movie = (document.getElementById('movie-title')?.value || '').trim();
-        const year = (document.getElementById('movie-year')?.value || '').trim();
-        if (!movie || !year) {
-            setProgress('Missing Info', 0);
-            setResultBanner('error', 'Please enter both Movie Title and Release Year.');
-            return;
-        }
-        if (!tools.makemkv || !tools.handbrake) {
-            setProgress('Missing Dependencies', 0);
-            setResultBanner('error', 'MakeMKV (makemkvcon) and HandBrakeCLI must be installed on this device.');
-            return;
-        }
-        await refreshDriveAndSpace();
-        if (!discReady) {
-            setProgress('No Disc Detected', 0);
-            setResultBanner('error', 'No disc recognized in drive — insert a disc and try again.');
-            return;
-        }
+    // === PERSISTENT BACKGROUND RIP STATE SYNC ===
+    function applyBackgroundRipState(st) {
+        if (!st) return;
+        const wasActive = Boolean(activeJob);
+        activeJob = st.active ? { background: true } : null;
+        setBusy(Boolean(st.active));
 
-        const quality = movieFormat === 'b' ? '- 1080p' : '- 480p';
-        const formatted = `${movie} ${year} ${quality}`.replace(/\s+/g, ' ').trim().toLowerCase().replace(/_/g, ' ');
-        const tempDir = getActiveTempDir();
-        const outFile = path.join(tempDir, `${formatted}.mkv`);
-        const yearDir = path.join(cfg.movieLib, year);
-
-        fs.mkdirSync(tempDir, { recursive: true });
-        logLines = [];
-        setResultBanner('', '');
-        activeJob = { proc: null, cancelled: false };
-        setBusy(true);
-        const startMs = Date.now();
-
-        try {
-            // Step 1: MakeMKV
-            setProgress('[1/5] Extracting tracks with MakeMKV...', 2);
-            appendLog(`Starting MakeMKV -> ${tempDir}`);
-            const mkvRes = await spawnTracked(tools.makemkv, ['-r', '--progress=-same', 'mkv', 'disc:0', 'all', tempDir], (line) => {
-                if (line.startsWith('PRGV:')) {
-                    const parts = line.slice(5).split(',').map(Number);
-                    if (parts.length >= 3 && parts[2] > 0) {
-                        const pct = (parts[1] / parts[2]) * 45;
-                        setProgress('[1/5] Extracting tracks with MakeMKV...', pct);
-                    }
-                } else if (line.startsWith('MSG:')) {
-                    const m = line.match(/"([^"]+)"/);
-                    if (m) appendLog(m[1]);
-                }
-            });
-            if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : 'MakeMKV extraction failed.');
-
-            // Step 2: Select largest MKV
-            setProgress('[2/5] Selecting main feature...', 48);
-            const mkvs = fs.readdirSync(tempDir)
-                .filter(f => f.toLowerCase().endsWith('.mkv'))
-                .map(f => ({ name: f, full: path.join(tempDir, f), size: fs.statSync(path.join(tempDir, f)).size }))
-                .sort((a, b) => b.size - a.size);
-            if (mkvs.length === 0) throw new Error('No MKV tracks found after MakeMKV extraction.');
-            const mainFile = mkvs[0].full;
-            appendLog(`Keeping main feature: ${mkvs[0].name} (${(mkvs[0].size / 1e9).toFixed(2)} GB)`);
-            for (let i = 1; i < mkvs.length; i++) {
-                try { fs.unlinkSync(mkvs[i].full); } catch (e) {}
+        if (Array.isArray(st.logs)) {
+            logLines = st.logs.slice();
+            const pre = document.getElementById('rip-log-box');
+            if (pre) {
+                pre.textContent = logLines.join('\n');
+                pre.scrollTop = pre.scrollHeight;
             }
+        }
 
-            // Step 3: Eject disc
-            setProgress('[3/5] Ejecting disc...', 50);
-            await doEjectDisc();
-
-            // Step 4: HandBrakeCLI
-            setProgress('[4/5] Transcoding with HandBrakeCLI...', 52);
-            appendLog(`HandBrakeCLI -> ${formatted}.mkv`);
-            const hbRes = await spawnTracked(tools.handbrake, [
-                '-i', mainFile,
-                '-o', outFile,
-                '--all-subtitles',
-                '--audio', '1,1,2,3,4,5,6,7,8,9,10,11'
-            ], (line) => {
-                const m = line.match(/,\s*(\d+(?:\.\d+)?)\s*%/);
-                if (m) {
-                    const hbPct = parseFloat(m[1]);
-                    setProgress(`[4/5] Transcoding with HandBrakeCLI (${hbPct.toFixed(1)}%)...`, 50 + (hbPct * 0.45));
-                } else if (/Encoding:|Encode done|error/i.test(line)) {
-                    appendLog(line);
-                }
-            });
-            if (!hbRes.ok) throw new Error(hbRes.cancelled ? 'Rip cancelled.' : 'HandBrakeCLI transcoding failed.');
-
-            // Step 5: Move to library & clean temp
-            setProgress('[5/5] Moving to Movies library & cleaning up...', 97);
-            const finalPath = await moveFileSafe(outFile, yearDir);
-            cleanTempDir(tempDir);
-            const mins = ((Date.now() - startMs) / 60000).toFixed(1);
-            appendLog(`✓ Moved to ${finalPath}`);
-            setProgress('Complete', 100);
-            setResultBanner('success', `✓ Complete: ${formatted}.mkv (${mins} min) → ${yearDir}`);
-        } catch (err) {
-            appendLog(`✗ ${err.message}`);
-            setResultBanner('error', err.message || 'Rip failed.');
-        } finally {
-            activeJob = null;
-            setBusy(false);
+        if (st.active) {
+            setProgress(st.stepEyebrow || 'Ripping', st.stepTitle || 'Working...', st.pct || 0);
+            if (currentStep !== 'step-ripping') {
+                window.goStep('step-ripping');
+            }
+        } else if (st.done) {
+            if (wasActive || currentStep === 'step-ripping' || currentStep === 'step-mode') {
+                showDoneScreen(Boolean(st.success), st.doneTitle || 'Finished', st.doneSub || '');
+            }
             refreshDriveAndSpace();
         }
-    };
+    }
 
-    window.startTvRip = async function () {
+    // === START RIP PIPELINES (DELEGATED TO MAIN PROCESS) ===
+    window.startConfiguredRip = async function () {
         if (activeJob) return;
-        const show = (document.getElementById('tv-show')?.value || '').trim();
-        const seasonRaw = (document.getElementById('tv-season')?.value || '').trim();
-        const epRaw = (document.getElementById('tv-start-ep')?.value || '').trim();
-        const filterChoice = document.getElementById('tv-filter')?.value || '1';
-
-        if (!show || !/^\d+$/.test(seasonRaw)) {
-            setProgress('Missing Info', 0);
-            setResultBanner('error', 'Please enter both Show Name and a numeric Season Number.');
-            return;
-        }
-        if (!tools.makemkv || !tools.handbrake) {
-            setProgress('Missing Dependencies', 0);
-            setResultBanner('error', 'MakeMKV (makemkvcon) and HandBrakeCLI must be installed on this device.');
-            return;
-        }
         await refreshDriveAndSpace();
-        if (!discReady) {
-            setProgress('No Disc Detected', 0);
-            setResultBanner('error', 'No disc recognized in drive — insert a disc and try again.');
+        if (!discReady || !tools.makemkv || !tools.handbrake) {
+            updateStartButtonState();
+            return;
+        }
+        if (!ipcRenderer) {
+            showToast('Electron IPC unavailable.');
             return;
         }
 
-        const seasonNum = parseInt(seasonRaw, 10);
-        const seasonFolder = path.join(cfg.tvLib, show, `Season ${seasonNum}`);
-        let epNum = /^\d+$/.test(epRaw) ? parseInt(epRaw, 10) : detectNextEpisode(seasonFolder, seasonNum);
-        const startEp = epNum;
-        const sPad = String(seasonNum).padStart(2, '0');
-        const minMin = filterChoice === '1' ? 15 : (filterChoice === '2' ? 35 : 0);
-        const maxMin = filterChoice === '1' ? 35 : (filterChoice === '2' ? 65 : 0);
+        let payload;
+        if (ripMode === 'movie') {
+            payload = {
+                mode: 'movie',
+                movie: (document.getElementById('movie-title')?.value || '').trim(),
+                year: (document.getElementById('movie-year')?.value || '').trim(),
+                format: movieFormat,
+                tempDir: getActiveTempDir(),
+                movieLib: cfg.movieLib
+            };
+        } else {
+            const show = (document.getElementById('tv-show')?.value || '').trim();
+            const seasonNum = parseInt(document.getElementById('tv-season')?.value || '1', 10);
+            const seasonFolder = path.join(cfg.tvLib, show, `Season ${seasonNum}`);
+            const epRaw = (document.getElementById('tv-start-ep')?.value || '').trim();
+            const startEp = /^\d+$/.test(epRaw) ? parseInt(epRaw, 10) : detectNextEpisode(seasonFolder, seasonNum);
+            payload = {
+                mode: 'tv',
+                show,
+                season: seasonNum,
+                startEp,
+                tvFilter,
+                tempDir: getActiveTempDir(),
+                tvLib: cfg.tvLib
+            };
+        }
 
-        const tempDir = getActiveTempDir();
-        fs.mkdirSync(tempDir, { recursive: true });
-        fs.mkdirSync(seasonFolder, { recursive: true });
-
-        logLines = [];
-        setResultBanner('', '');
-        activeJob = { proc: null, cancelled: false };
-        setBusy(true);
-        const startMs = Date.now();
-
-        try {
-            // Step 1: MakeMKV
-            setProgress('[1/4] Extracting tracks with MakeMKV...', 2);
-            appendLog(`Starting MakeMKV -> ${tempDir}`);
-            const mkvRes = await spawnTracked(tools.makemkv, ['-r', '--progress=-same', 'mkv', 'disc:0', 'all', tempDir], (line) => {
-                if (line.startsWith('PRGV:')) {
-                    const parts = line.slice(5).split(',').map(Number);
-                    if (parts.length >= 3 && parts[2] > 0) {
-                        setProgress('[1/4] Extracting tracks with MakeMKV...', (parts[1] / parts[2]) * 40);
-                    }
-                } else if (line.startsWith('MSG:')) {
-                    const m = line.match(/"([^"]+)"/);
-                    if (m) appendLog(m[1]);
-                }
-            });
-            if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : 'MakeMKV extraction failed.');
-
-            // Step 2: Eject disc
-            setProgress('[2/4] Ejecting disc...', 42);
-            await doEjectDisc();
-
-            // Step 3: Filter & encode episodes
-            const mkvFiles = fs.readdirSync(tempDir)
-                .filter(f => f.toLowerCase().endsWith('.mkv'))
-                .sort()
-                .map(f => path.join(tempDir, f));
-
-            const matched = [];
-            let skipped = 0;
-            for (const f of mkvFiles) {
-                const dur = await probeDurationMin(f);
-                if (minMin > 0 && dur !== null && (dur < minMin || dur > maxMin)) {
-                    appendLog(`Skipping ${path.basename(f)} (${dur.toFixed(1)}m)`);
-                    skipped++;
-                } else {
-                    matched.push({ file: f, dur });
-                }
-            }
-
-            let processed = 0;
-            for (let i = 0; i < matched.length; i++) {
-                if (activeJob.cancelled) throw new Error('Rip cancelled.');
-                const item = matched[i];
-                const ePad = String(epNum).padStart(2, '0');
-                const outName = `${show} - S${sPad}E${ePad}.mkv`;
-                const outFile = path.join(tempDir, outName);
-                const durNote = item.dur !== null ? ` (${item.dur.toFixed(1)}m)` : '';
-                appendLog(`Encoding ${outName}${durNote}...`);
-
-                const basePct = 45 + (i / Math.max(1, matched.length)) * 50;
-                const spanPct = 50 / Math.max(1, matched.length);
-                const hbRes = await spawnTracked(tools.handbrake, [
-                    '-i', item.file,
-                    '-o', outFile,
-                    '--all-subtitles',
-                    '--audio', '1,1,2,3,4,5,6,7,8,9,10,11'
-                ], (line) => {
-                    const m = line.match(/,\s*(\d+(?:\.\d+)?)\s*%/);
-                    if (m) {
-                        const epPct = parseFloat(m[1]);
-                        setProgress(`[3/4] Encoding ${outName} (${i + 1}/${matched.length} • ${epPct.toFixed(1)}%)...`, basePct + (epPct / 100) * spanPct);
-                    }
-                });
-                if (!hbRes.ok) throw new Error(hbRes.cancelled ? 'Rip cancelled.' : `HandBrakeCLI failed on ${outName}.`);
-
-                await moveFileSafe(outFile, seasonFolder);
-                appendLog(`✓ ${outName} moved to ${seasonFolder}`);
-                epNum++;
-                processed++;
-            }
-
-            // Step 4: Cleanup
-            setProgress('[4/4] Cleaning up temporary files...', 98);
-            if (processed > 0) {
-                cleanTempDir(tempDir);
-            } else {
-                appendLog(`! No tracks matched filter — temp files kept in ${tempDir}`);
-            }
-
-            const mins = ((Date.now() - startMs) / 60000).toFixed(1);
-            const startPad = String(startEp).padStart(2, '0');
-            const endPad = String(epNum - 1).padStart(2, '0');
-            const rangeStr = processed > 1 ? `S${sPad}E${startPad}–E${endPad}` : (processed === 1 ? `S${sPad}E${startPad}` : '0 episodes');
-            setProgress('Complete', 100);
-            setResultBanner(processed > 0 ? 'success' : 'error', `${processed > 0 ? '✓' : '!'} ${show} — ${rangeStr} (${processed} encoded, ${skipped} skipped • ${mins} min)`);
-            window.onTvMetaChange();
-        } catch (err) {
-            appendLog(`✗ ${err.message}`);
-            setResultBanner('error', err.message || 'TV rip failed.');
-        } finally {
-            activeJob = null;
-            setBusy(false);
-            refreshDriveAndSpace();
+        const res = await ipcRenderer.invoke('rip-disc-start', payload);
+        if (res && res.ok) {
+            applyBackgroundRipState(res.state);
+        } else {
+            showToast((res && res.message) || 'Could not start background rip.');
         }
     };
 
     // Init
     syncPathsForm();
     loadMakeMkvKeyUi();
-    window.updateMoviePreview();
-    window.updateTvPreview();
     detectTools();
     refreshDriveAndSpace();
+    if (ipcRenderer) {
+        ipcRenderer.on('rip-disc-state', (_e, st) => applyBackgroundRipState(st));
+        ipcRenderer.invoke('rip-disc-get-state').then(applyBackgroundRipState).catch(() => {});
+    }
     setInterval(() => {
         if (!activeJob) refreshDriveAndSpace();
-    }, 4000);
+    }, 3500);
 })();

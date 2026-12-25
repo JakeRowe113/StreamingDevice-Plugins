@@ -29,15 +29,14 @@
     </script>
     <style>
         :root {
-            --bg-color: #08080a;
-            --sidebar-bg: #0c0c0f;
-            --card-bg: #111115;
-            --surface-bg: #18181d;
-            --border-subtle: rgba(255, 255, 255, 0.065);
-            --border-strong: rgba(255, 255, 255, 0.14);
-            --text-color: #f4f4f5;
-            --text-muted: #71717a;
-            --text-soft: #a1a1aa;
+            --bg: #070709;
+            --surface: #111115;
+            --surface-hover: #18181f;
+            --border: rgba(255, 255, 255, 0.08);
+            --border-strong: rgba(255, 255, 255, 0.18);
+            --text: #f4f4f5;
+            --muted: #71717a;
+            --soft: #a1a1aa;
             --success: #4ade80;
             --warn: #fbbf24;
             --danger: #f87171;
@@ -49,202 +48,128 @@
         html, body {
             margin: 0;
             padding: 0;
-            background: var(--bg-color);
-            color: var(--text-color);
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            width: 100vw;
             height: 100vh;
             overflow: hidden;
+            background: radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.06), transparent 55%),
+                        radial-gradient(circle at 50% 100%, rgba(238, 165, 9, 0.05), transparent 55%),
+                        var(--bg);
+            color: var(--text);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             -webkit-font-smoothing: antialiased;
             user-select: none;
             -webkit-user-select: none;
         }
 
-        .app-shell {
-            display: flex;
-            height: 100vh;
-            width: 100vw;
-        }
-
-        /* === SIDEBAR === */
-        .sidebar {
-            width: 270px;
-            flex-shrink: 0;
-            background: var(--sidebar-bg);
-            border-right: 1px solid var(--border-subtle);
-            display: flex;
-            flex-direction: column;
-            padding: 24px 18px 20px;
-            gap: 20px;
-        }
-
-        .sidebar-header {
+        /* === TOP CHROME === */
+        .topbar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 74px;
+            padding: 0 32px;
             display: flex;
             align-items: center;
-            gap: 12px;
-            padding: 0 4px;
+            justify-content: space-between;
+            z-index: 50;
+            pointer-events: none;
         }
 
-        .home-btn {
-            width: 36px;
-            height: 36px;
-            border-radius: 10px;
-            background: rgba(255, 255, 255, 0.04);
-            border: 1px solid var(--border-subtle);
-            color: var(--text-soft);
+        .topbar-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            pointer-events: auto;
+        }
+
+        .icon-btn {
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            background: rgba(17, 17, 21, 0.85);
+            backdrop-filter: blur(14px);
+            border: 1px solid var(--border);
+            color: var(--soft);
             display: inline-flex;
             align-items: center;
             justify-content: center;
             text-decoration: none;
-            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-            flex-shrink: 0;
+            cursor: pointer;
+            transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
         }
 
-        .home-btn:hover, .home-btn:focus {
-            background: rgba(255, 255, 255, 0.1);
+        .icon-btn:hover:not(:disabled), .icon-btn:focus:not(:disabled) {
+            background: var(--surface-hover);
             border-color: var(--border-strong);
             color: #ffffff;
             outline: none;
         }
 
-        .brand-row {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            min-width: 0;
-        }
+        .icon-btn:active:not(:disabled) { transform: scale(0.94); }
+        .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
-        .brand-logo {
-            width: 28px;
-            height: 28px;
-            object-fit: contain;
-            flex-shrink: 0;
-        }
-
-        .brand-title {
-            font-size: 1.05rem;
-            font-weight: 650;
-            letter-spacing: -0.02em;
-            color: #ffffff;
-            white-space: nowrap;
-        }
-
-        .brand-ver {
-            font-size: 0.72rem;
-            color: var(--text-muted);
-            font-weight: 500;
-            margin-left: 4px;
-        }
-
-        .nav-tabs {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-        }
-
-        .tab-btn {
-            display: flex;
-            align-items: center;
-            gap: 11px;
-            width: 100%;
-            text-align: left;
-            background: transparent;
-            border: 1px solid transparent;
-            color: var(--text-soft);
-            border-radius: 10px;
-            padding: 10px 12px;
-            font-size: 0.9rem;
-            font-weight: 500;
-            cursor: pointer;
-            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-        }
-
-        .tab-btn svg {
-            width: 17px;
-            height: 17px;
+        .icon-btn svg {
+            width: 18px;
+            height: 18px;
             stroke: currentColor;
             fill: none;
-            stroke-width: 1.75;
+            stroke-width: 1.85;
             stroke-linecap: round;
             stroke-linejoin: round;
-            opacity: 0.8;
-            flex-shrink: 0;
         }
 
-        .tab-btn:hover, .tab-btn:focus {
-            background: rgba(255, 255, 255, 0.045);
-            color: #ffffff;
-            outline: none;
-        }
-
-        .tab-btn.active {
-            background: rgba(255, 255, 255, 0.09);
-            border-color: rgba(255, 255, 255, 0.08);
-            color: #ffffff;
-            font-weight: 600;
-        }
-
-        .tab-btn.active svg {
-            opacity: 1;
-        }
-
-        /* Sidebar Drive Widget */
-        .drive-widget {
-            margin-top: auto;
-            background: var(--card-bg);
-            border: 1px solid var(--border-subtle);
-            border-radius: 14px;
-            padding: 14px;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-        }
-
-        .drive-top {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-
-        .disc-art {
-            width: 40px;
-            height: 40px;
-            flex-shrink: 0;
-            filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.5));
-        }
-
-        .disc-art.is-ripping {
-            animation: spin-disc 4.5s linear infinite;
-        }
-
-        @keyframes spin-disc {
-            from { transform: rotate(0deg); }
-            to { transform: rotate(360deg); }
-        }
-
-        .drive-info {
-            min-width: 0;
-            flex: 1;
-        }
-
-        .badge {
+        .brand-chip {
             display: inline-flex;
             align-items: center;
-            gap: 6px;
-            font-size: 0.8rem;
-            font-weight: 600;
-            color: var(--text-soft);
-            max-width: 100%;
+            gap: 9px;
+            padding: 7px 14px 7px 10px;
+            border-radius: 12px;
+            background: rgba(17, 17, 21, 0.72);
+            border: 1px solid var(--border);
+            font-size: 0.9rem;
+            font-weight: 650;
+            letter-spacing: -0.01em;
         }
 
-        .badge span:last-child {
+        .brand-chip img {
+            width: 22px;
+            height: 22px;
+            object-fit: contain;
+        }
+
+        .disc-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 14px;
+            border-radius: 999px;
+            background: rgba(17, 17, 21, 0.85);
+            backdrop-filter: blur(14px);
+            border: 1px solid var(--border);
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--soft);
+            max-width: 300px;
+        }
+
+        .disc-pill span:last-child {
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
 
-        .badge.ready { color: var(--success); }
-        .badge.warn { color: var(--warn); }
-        .badge.error { color: var(--danger); }
+        .disc-pill.ready {
+            color: var(--success);
+            border-color: rgba(74, 222, 128, 0.32);
+            background: rgba(74, 222, 128, 0.08);
+        }
+
+        .disc-pill.warn {
+            color: var(--warn);
+            border-color: rgba(251, 191, 36, 0.28);
+            background: rgba(251, 191, 36, 0.07);
+        }
 
         .dot {
             width: 7px;
@@ -254,267 +179,252 @@
             flex-shrink: 0;
         }
 
-        .drive-sub {
-            font-size: 0.74rem;
-            color: var(--text-muted);
-            margin-top: 3px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-
-        .drive-actions {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 6px;
-        }
-
-        .btn-mini {
-            background: rgba(255, 255, 255, 0.045);
-            border: 1px solid var(--border-subtle);
-            color: var(--text-soft);
-            border-radius: 8px;
-            padding: 7px 10px;
-            font-size: 0.76rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-        }
-
-        .btn-mini:hover:not(:disabled), .btn-mini:focus:not(:disabled) {
-            background: rgba(255, 255, 255, 0.1);
-            border-color: var(--border-strong);
-            color: #ffffff;
-            outline: none;
-        }
-
-        .btn-mini:disabled {
-            opacity: 0.4;
-            cursor: not-allowed;
-        }
-
-        /* === MAIN CONTENT === */
-        .main-content {
-            flex: 1;
-            min-width: 0;
+        /* === FULL-PAGE ANIMATED WIZARD STAGE === */
+        .wizard-viewport {
+            position: relative;
+            width: 100vw;
             height: 100vh;
-            overflow-y: auto;
-            padding: 36px 48px 64px;
+            overflow: hidden;
         }
 
-        .content-inner {
-            max-width: 780px;
-            margin: 0 auto;
+        .step-screen {
+            position: absolute;
+            inset: 0;
             display: flex;
             flex-direction: column;
-            gap: 20px;
+            align-items: center;
+            justify-content: center;
+            padding: 90px 36px 56px;
+            opacity: 0;
+            transform: translateY(28px) scale(0.985);
+            pointer-events: none;
+            transition: opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+                        transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
         }
 
-        .section-head {
+        .step-screen.active {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+            pointer-events: auto;
+        }
+
+        .step-screen.exit-up {
+            opacity: 0;
+            transform: translateY(-28px) scale(0.985);
+        }
+
+        .step-inner {
+            width: 100%;
+            max-width: 640px;
             display: flex;
-            align-items: baseline;
-            justify-content: space-between;
-            gap: 16px;
-            flex-wrap: wrap;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            gap: 24px;
         }
 
-        .section-head h2 {
+        .step-eyebrow {
+            font-size: 0.76rem;
+            font-weight: 700;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--muted);
+        }
+
+        .step-prompt {
             margin: 0;
-            font-size: 1.55rem;
-            font-weight: 650;
-            letter-spacing: -0.025em;
+            font-size: clamp(1.8rem, 3.6vw, 2.55rem);
+            font-weight: 700;
+            letter-spacing: -0.03em;
+            line-height: 1.15;
             color: #ffffff;
         }
 
-        .deps-row {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-
-        .dep-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 4px 10px;
-            border-radius: 999px;
-            font-size: 0.73rem;
-            font-weight: 600;
-            background: rgba(255, 255, 255, 0.04);
-            border: 1px solid var(--border-subtle);
-            color: var(--text-muted);
-        }
-
-        .dep-pill.ready {
-            color: var(--success);
-            border-color: rgba(74, 222, 128, 0.24);
-            background: rgba(74, 222, 128, 0.08);
-        }
-
-        .dep-pill.error {
-            color: var(--danger);
-            border-color: rgba(248, 113, 113, 0.24);
-            background: rgba(248, 113, 113, 0.08);
-        }
-
-        .card {
-            background: var(--card-bg);
-            border: 1px solid var(--border-subtle);
-            border-radius: 16px;
-            padding: 22px 24px;
-            display: flex;
-            flex-direction: column;
-            gap: 18px;
-        }
-
-        .card-title-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-        }
-
-        .card-title {
-            margin: 0;
-            font-size: 1rem;
-            font-weight: 600;
-            color: #ffffff;
-        }
-
-        .sub {
-            font-size: 0.82rem;
-            color: var(--text-muted);
+        .step-sub {
+            margin: -10px 0 0;
+            font-size: 0.95rem;
+            color: var(--soft);
             line-height: 1.5;
+            max-width: 500px;
         }
 
-        .form-grid {
+        .hero-disc {
+            width: 96px;
+            height: 96px;
+            object-fit: contain;
+            filter: drop-shadow(0 14px 36px rgba(238, 165, 9, 0.22));
+            animation: float-disc 4.2s ease-in-out infinite;
+        }
+
+        .hero-disc.spinning {
+            width: 112px;
+            height: 112px;
+            animation: spin-disc 4s linear infinite;
+            filter: drop-shadow(0 0 36px rgba(56, 189, 248, 0.28));
+        }
+
+        @keyframes float-disc {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-6px); }
+        }
+
+        @keyframes spin-disc {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+
+        /* Choice Cards */
+        .choice-grid {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 16px;
+            width: 100%;
+            margin-top: 6px;
         }
 
-        .field {
+        .choice-grid.cols-3 {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+
+        .choice-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            padding: 28px 22px;
+            color: #ffffff;
             display: flex;
             flex-direction: column;
-            gap: 7px;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            cursor: pointer;
+            transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
         }
 
-        .field.full {
-            grid-column: 1 / -1;
+        .choice-card:hover, .choice-card:focus {
+            background: var(--surface-hover);
+            border-color: rgba(255, 255, 255, 0.35);
+            transform: translateY(-3px);
+            box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+            outline: none;
         }
 
-        .field label {
-            font-size: 0.78rem;
-            font-weight: 600;
-            color: var(--text-soft);
-            letter-spacing: 0.01em;
+        .choice-card.selected {
+            border-color: #ffffff;
+            background: rgba(255, 255, 255, 0.08);
         }
 
-        .input, .select {
-            background: #09090c;
-            border: 1px solid var(--border-subtle);
-            border-radius: 10px;
+        .choice-card svg {
+            width: 30px;
+            height: 30px;
+            stroke: currentColor;
+            fill: none;
+            stroke-width: 1.6;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            opacity: 0.9;
+        }
+
+        .choice-title {
+            font-size: 1.12rem;
+            font-weight: 650;
+            letter-spacing: -0.01em;
+        }
+
+        .choice-desc {
+            font-size: 0.8rem;
+            color: var(--muted);
+            line-height: 1.35;
+        }
+
+        /* Hero Input */
+        .hero-input {
+            width: 100%;
+            max-width: 480px;
+            background: var(--surface);
+            border: 1px solid var(--border-strong);
+            border-radius: 16px;
+            padding: 18px 22px;
+            font-size: 1.25rem;
+            font-weight: 500;
             color: #ffffff;
-            padding: 11px 13px;
-            font-size: 0.92rem;
+            text-align: center;
             font-family: inherit;
             outline: none;
+            transition: border-color 0.16s ease, box-shadow 0.16s ease;
+        }
+
+        .hero-input::placeholder { color: #52525b; }
+
+        .hero-input:focus {
+            border-color: #ffffff;
+            box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.08);
+        }
+
+        /* Summary Card */
+        .summary-card {
             width: 100%;
-            transition: border-color 0.15s ease, background 0.15s ease;
-        }
-
-        .input::placeholder {
-            color: #52525b;
-        }
-
-        .input:focus, .select:focus {
-            border-color: rgba(255, 255, 255, 0.35);
-            background: #0d0d11;
-        }
-
-        .toggle-group {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            background: #09090c;
-            border: 1px solid var(--border-subtle);
-            border-radius: 10px;
-            padding: 3px;
-            gap: 3px;
-        }
-
-        .toggle-opt {
-            background: transparent;
-            border: none;
-            color: var(--text-muted);
-            padding: 9px 12px;
-            border-radius: 7px;
-            font-size: 0.85rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: background 0.15s ease, color 0.15s ease;
-        }
-
-        .toggle-opt:hover {
-            color: #e4e4e7;
-        }
-
-        .toggle-opt.active {
-            background: #ffffff;
-            color: #09090b;
-        }
-
-        .preview-box {
-            background: #09090c;
-            border: 1px solid var(--border-subtle);
-            border-radius: 12px;
-            padding: 13px 16px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            padding: 20px 24px;
             display: flex;
             flex-direction: column;
-            gap: 6px;
-        }
-
-        .preview-line {
-            display: flex;
-            align-items: baseline;
             gap: 12px;
-            font-size: 0.82rem;
+            text-align: left;
         }
 
-        .preview-key {
-            color: var(--text-muted);
-            min-width: 58px;
+        .summary-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 16px;
+            font-size: 0.88rem;
+            padding-bottom: 10px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .summary-row:last-child {
+            padding-bottom: 0;
+            border-bottom: none;
+        }
+
+        .summary-k {
+            color: var(--muted);
             font-weight: 600;
+            font-size: 0.78rem;
             text-transform: uppercase;
-            font-size: 0.7rem;
             letter-spacing: 0.06em;
+            flex-shrink: 0;
         }
 
-        .preview-val {
+        .summary-v {
+            color: #e4e4e7;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-            color: #d4d4d8;
+            text-align: right;
             word-break: break-all;
         }
 
-        .action-bar {
+        /* Buttons */
+        .nav-actions {
             display: flex;
             align-items: center;
-            justify-content: space-between;
-            gap: 16px;
-            padding-top: 4px;
+            justify-content: center;
+            gap: 12px;
             flex-wrap: wrap;
+            margin-top: 4px;
         }
 
         .btn {
             background: rgba(255, 255, 255, 0.06);
-            border: 1px solid var(--border-subtle);
+            border: 1px solid var(--border);
             color: #e4e4e7;
-            border-radius: 10px;
-            padding: 10px 18px;
-            font-size: 0.88rem;
+            border-radius: 12px;
+            padding: 12px 22px;
+            font-size: 0.92rem;
             font-weight: 600;
             cursor: pointer;
-            transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+            transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
         }
 
         .btn:hover:not(:disabled), .btn:focus:not(:disabled) {
@@ -524,18 +434,14 @@
             outline: none;
         }
 
-        .btn:disabled {
-            opacity: 0.4;
-            cursor: not-allowed;
-        }
-
-        .btn:active:not(:disabled) { transform: scale(0.98); }
+        .btn:active:not(:disabled) { transform: scale(0.97); }
+        .btn:disabled { opacity: 0.38; cursor: not-allowed; }
 
         .btn.primary {
             background: #ffffff;
             border-color: #ffffff;
             color: #09090b;
-            padding: 10px 22px;
+            padding: 12px 28px;
         }
 
         .btn.primary:hover:not(:disabled), .btn.primary:focus:not(:disabled) {
@@ -546,7 +452,7 @@
 
         .btn.danger {
             background: rgba(248, 113, 113, 0.12);
-            border-color: rgba(248, 113, 113, 0.3);
+            border-color: rgba(248, 113, 113, 0.32);
             color: var(--danger);
         }
 
@@ -554,12 +460,19 @@
             background: rgba(248, 113, 113, 0.22);
         }
 
-        /* Progress Card */
+        /* Progress Stage */
+        .progress-wrap {
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
         .progress-track {
             width: 100%;
-            height: 6px;
+            height: 8px;
             border-radius: 999px;
-            background: rgba(255, 255, 255, 0.07);
+            background: rgba(255, 255, 255, 0.08);
             overflow: hidden;
         }
 
@@ -571,269 +484,528 @@
             transition: width 0.25s ease;
         }
 
-        .pct-text {
+        .pct-big {
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-            font-size: 0.84rem;
-            color: var(--text-soft);
-            font-weight: 600;
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: #ffffff;
         }
 
         .log-box {
+            width: 100%;
             margin: 0;
             padding: 12px 14px;
-            background: #070709;
-            border: 1px solid var(--border-subtle);
-            border-radius: 10px;
-            color: #8e8e98;
+            background: #0a0a0d;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            color: var(--soft);
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             font-size: 0.76rem;
-            line-height: 1.55;
-            max-height: 210px;
+            line-height: 1.5;
+            max-height: 180px;
             overflow-y: auto;
+            text-align: left;
             white-space: pre-wrap;
             word-break: break-word;
         }
 
-        .result-banner {
-            display: none;
-            border-radius: 10px;
-            padding: 12px 14px;
-            font-size: 0.86rem;
-            font-weight: 600;
+        /* Result Icons */
+        .result-circle {
+            width: 72px;
+            height: 72px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
 
-        .result-banner.success {
-            display: block;
-            background: rgba(74, 222, 128, 0.1);
-            border: 1px solid rgba(74, 222, 128, 0.3);
+        .result-circle.success {
+            background: rgba(74, 222, 128, 0.14);
+            border: 1px solid rgba(74, 222, 128, 0.4);
             color: var(--success);
         }
 
-        .result-banner.error {
-            display: block;
-            background: rgba(248, 113, 113, 0.1);
-            border: 1px solid rgba(248, 113, 113, 0.3);
+        .result-circle.error {
+            background: rgba(248, 113, 113, 0.14);
+            border: 1px solid rgba(248, 113, 113, 0.4);
             color: var(--danger);
         }
 
-        @media (max-width: 780px) {
-            .app-shell { flex-direction: column; height: auto; }
-            html, body { overflow: auto; }
-            .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border-subtle); }
-            .main-content { height: auto; padding: 24px 20px 48px; }
-            .form-grid { grid-template-columns: 1fr; }
+        /* === SETTINGS OVERLAY VIEW === */
+        .settings-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 80;
+            background: rgba(7, 7, 9, 0.96);
+            backdrop-filter: blur(22px);
+            display: flex;
+            flex-direction: column;
+            opacity: 0;
+            transform: translateY(20px);
+            pointer-events: none;
+            transition: opacity 0.26s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .settings-overlay.open {
+            opacity: 1;
+            transform: translateY(0);
+            pointer-events: auto;
+        }
+
+        .settings-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 20px 36px;
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+        }
+
+        .settings-header h2 {
+            margin: 0;
+            font-size: 1.25rem;
+            font-weight: 650;
+        }
+
+        .settings-scroll {
+            flex: 1;
+            overflow-y: auto;
+            padding: 28px 36px 64px;
+        }
+
+        .settings-inner {
+            max-width: 760px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+        }
+
+        .s-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 20px 22px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .s-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .s-card h3 {
+            margin: 0;
+            font-size: 0.98rem;
+            font-weight: 650;
+        }
+
+        .s-sub {
+            font-size: 0.8rem;
+            color: var(--muted);
+            line-height: 1.45;
+        }
+
+        .s-input {
+            background: #09090c;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            color: #ffffff;
+            padding: 10px 12px;
+            font-size: 0.88rem;
+            font-family: inherit;
+            outline: none;
+            width: 100%;
+        }
+
+        .s-input:focus { border-color: var(--border-strong); }
+
+        .s-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        .s-field {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .s-field.full { grid-column: 1 / -1; }
+        .s-field label { font-size: 0.76rem; font-weight: 600; color: var(--soft); }
+
+        .dep-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.74rem;
+            font-weight: 600;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border);
+            color: var(--muted);
+        }
+
+        .dep-pill.ready {
+            color: var(--success);
+            border-color: rgba(74, 222, 128, 0.28);
+            background: rgba(74, 222, 128, 0.08);
+        }
+
+        .dep-pill.error {
+            color: var(--danger);
+            border-color: rgba(248, 113, 113, 0.28);
+            background: rgba(248, 113, 113, 0.08);
+        }
+
+        .toast {
+            position: fixed;
+            bottom: 26px;
+            left: 50%;
+            transform: translate(-50%, 14px);
+            background: #18181f;
+            border: 1px solid var(--border-strong);
+            border-radius: 12px;
+            padding: 11px 18px;
+            font-size: 0.86rem;
+            color: #ffffff;
+            box-shadow: 0 18px 44px rgba(0, 0, 0, 0.75);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+            z-index: 120;
+        }
+
+        .toast.show {
+            opacity: 1;
+            transform: translate(-50%, 0);
+        }
+
+        @media (max-width: 680px) {
+            .choice-grid, .choice-grid.cols-3, .s-grid { grid-template-columns: 1fr; }
+            .topbar { padding: 0 18px; }
         }
     </style>
 </head>
 <body>
-    <div class="app-shell">
-        <!-- LEFT SIDEBAR -->
-        <aside class="sidebar">
-            <div class="sidebar-header">
-                <a id="rip-home-link" class="home-btn" title="Home">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-                        <polyline points="9 22 9 12 15 12 15 22"></polyline>
-                    </svg>
-                </a>
-                <div class="brand-row">
-                    <img src="RipDisc.svg" alt="RipDisc" class="brand-logo">
-                    <span class="brand-title">RipDisc<span class="brand-ver">v1.6</span></span>
+    <!-- FLOATING TOP BAR -->
+    <header class="topbar">
+        <div class="topbar-group">
+            <a id="rip-home-link" class="icon-btn" title="Home">
+                <svg viewBox="0 0 24 24">
+                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                </svg>
+            </a>
+            <div class="brand-chip">
+                <img src="RipDisc.svg" alt="">
+                <span>RipDisc</span>
+            </div>
+        </div>
+
+        <div class="topbar-group">
+            <div class="disc-pill" id="rip-disc-badge">
+                <span class="dot"></span>
+                <span id="rip-disc-text">Checking drive...</span>
+            </div>
+            <button class="icon-btn" id="rip-btn-eject" title="Eject Disc" onclick="ejectOpticalDisc()">
+                <svg viewBox="0 0 24 24">
+                    <polygon points="12 5 4 15 20 15"></polygon>
+                    <line x1="4" y1="19" x2="20" y2="19"></line>
+                </svg>
+            </button>
+            <button class="icon-btn" id="rip-btn-settings" title="Settings" onclick="openRipSettings()">
+                <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                </svg>
+            </button>
+        </div>
+    </header>
+
+    <!-- FULL-PAGE ANIMATED WIZARD -->
+    <main class="wizard-viewport">
+        <!-- STEP 0: CHOOSE MODE -->
+        <section class="step-screen active" id="step-mode">
+            <div class="step-inner">
+                <img src="RipDisc.svg" alt="RipDisc" class="hero-disc">
+                <div class="step-eyebrow">Rowe Disc Ripper</div>
+                <h1 class="step-prompt">What are you ripping?</h1>
+                <div class="choice-grid">
+                    <button class="choice-card" onclick="chooseRipMode('movie')">
+                        <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"></rect><path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5"></path></svg>
+                        <span class="choice-title">Movie</span>
+                        <span class="choice-desc">Extract main feature to Movies library</span>
+                    </button>
+                    <button class="choice-card" onclick="chooseRipMode('tv')">
+                        <svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="13" rx="2"></rect><polyline points="17 2 12 7 7 2"></polyline></svg>
+                        <span class="choice-title">TV Show</span>
+                        <span class="choice-desc">Filter &amp; number episodes into Season folder</span>
+                    </button>
                 </div>
             </div>
+        </section>
 
-            <nav class="nav-tabs">
-                <button class="tab-btn active" id="tab-movie" onclick="switchRipTab('movie')">
-                    <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"></rect><path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5"></path></svg>
-                    Movie
-                </button>
-                <button class="tab-btn" id="tab-tv" onclick="switchRipTab('tv')">
-                    <svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="13" rx="2"></rect><polyline points="17 2 12 7 7 2"></polyline></svg>
-                    TV Show
-                </button>
-                <button class="tab-btn" id="tab-paths" onclick="switchRipTab('paths')">
-                    <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-                    Paths &amp; Tools
-                </button>
-            </nav>
-
-            <!-- OPTICAL DRIVE STATUS WIDGET -->
-            <div class="drive-widget">
-                <div class="drive-top">
-                    <img src="RipDisc.svg" alt="" class="disc-art" id="rip-disc-art">
-                    <div class="drive-info">
-                        <div class="badge" id="rip-disc-badge"><span class="dot"></span><span id="rip-disc-text">Checking drive...</span></div>
-                        <div class="drive-sub" id="rip-temp-summary">Temp: checking...</div>
-                    </div>
-                </div>
-                <div class="drive-actions">
-                    <button class="btn-mini" id="rip-btn-temp" onclick="toggleTempDrive()">Temp: Main</button>
-                    <button class="btn-mini" id="rip-btn-eject" onclick="ejectOpticalDisc()">Eject</button>
+        <!-- MOVIE STEP 1: TITLE -->
+        <section class="step-screen" id="step-movie-title">
+            <div class="step-inner">
+                <div class="step-eyebrow">Movie • Step 1 of 3</div>
+                <h1 class="step-prompt">What's the movie title?</h1>
+                <input type="text" id="movie-title" class="hero-input" placeholder="e.g. Interstellar" autocomplete="off" onkeydown="if(event.key==='Enter') nextFromMovieTitle()">
+                <div class="nav-actions">
+                    <button class="btn" onclick="goStep('step-mode')">← Back</button>
+                    <button class="btn primary" onclick="nextFromMovieTitle()">Continue →</button>
                 </div>
             </div>
-        </aside>
+        </section>
 
-        <!-- MAIN WORKSPACE -->
-        <main class="main-content">
-            <div class="content-inner">
-                <div class="section-head">
-                    <h2 id="rip-view-heading">Movie</h2>
-                    <div class="deps-row" id="rip-deps-badges"></div>
+        <!-- MOVIE STEP 2: YEAR -->
+        <section class="step-screen" id="step-movie-year">
+            <div class="step-inner">
+                <div class="step-eyebrow">Movie • Step 2 of 3</div>
+                <h1 class="step-prompt">What year was it released?</h1>
+                <input type="text" id="movie-year" class="hero-input" style="max-width: 240px;" inputmode="numeric" maxlength="4" placeholder="2014" autocomplete="off" onkeydown="if(event.key==='Enter') nextFromMovieYear()">
+                <div class="nav-actions">
+                    <button class="btn" onclick="goStep('step-movie-title')">← Back</button>
+                    <button class="btn primary" onclick="nextFromMovieYear()">Continue →</button>
                 </div>
+            </div>
+        </section>
 
-                <!-- MOVIE MODE -->
-                <div class="card" id="panel-movie">
-                    <div class="form-grid">
-                        <div class="field full">
-                            <label for="movie-title">Movie Title</label>
-                            <input type="text" id="movie-title" class="input" placeholder="e.g. Interstellar" oninput="updateMoviePreview()">
-                        </div>
-                        <div class="field">
-                            <label for="movie-year">Release Year</label>
-                            <input type="text" id="movie-year" class="input" inputmode="numeric" maxlength="4" placeholder="e.g. 2014" oninput="updateMoviePreview()">
-                        </div>
-                        <div class="field">
-                            <label>Disc Format</label>
-                            <div class="toggle-group">
-                                <button type="button" class="toggle-opt active" id="fmt-bluray" onclick="selectMovieFormat('b')">Blu-Ray 1080p</button>
-                                <button type="button" class="toggle-opt" id="fmt-dvd" onclick="selectMovieFormat('d')">DVD 480p</button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="preview-box">
-                        <div class="preview-line"><span class="preview-key">File</span><span class="preview-val" id="movie-preview-file">—</span></div>
-                        <div class="preview-line"><span class="preview-key">Dest</span><span class="preview-val" id="movie-preview-dest">—</span></div>
-                    </div>
-
-                    <div class="action-bar">
-                        <span class="sub">MakeMKV → Main Feature → Eject → HandBrake → Library</span>
-                        <button class="btn primary" id="btn-start-movie" onclick="startMovieRip()">Start Movie Rip</button>
-                    </div>
+        <!-- MOVIE STEP 3: FORMAT -->
+        <section class="step-screen" id="step-movie-format">
+            <div class="step-inner">
+                <div class="step-eyebrow">Movie • Step 3 of 3</div>
+                <h1 class="step-prompt">Choose disc format</h1>
+                <div class="choice-grid">
+                    <button class="choice-card" id="fmt-bluray" onclick="chooseMovieFormat('b')">
+                        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="2.5"></circle></svg>
+                        <span class="choice-title">Blu-Ray</span>
+                        <span class="choice-desc">1080p • MKV with all subtitles</span>
+                    </button>
+                    <button class="choice-card" id="fmt-dvd" onclick="chooseMovieFormat('d')">
+                        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="2.5"></circle></svg>
+                        <span class="choice-title">DVD</span>
+                        <span class="choice-desc">480p • MKV with all subtitles</span>
+                    </button>
                 </div>
-
-                <!-- TV SHOW MODE -->
-                <div class="card" id="panel-tv" style="display: none;">
-                    <div class="form-grid">
-                        <div class="field full">
-                            <label for="tv-show">Show Name</label>
-                            <input type="text" id="tv-show" class="input" placeholder="e.g. The Office" oninput="onTvMetaChange()">
-                        </div>
-                        <div class="field">
-                            <label for="tv-season">Season</label>
-                            <input type="text" id="tv-season" class="input" inputmode="numeric" maxlength="3" placeholder="e.g. 1" oninput="onTvMetaChange()">
-                        </div>
-                        <div class="field">
-                            <label for="tv-start-ep">Starting Episode</label>
-                            <input type="text" id="tv-start-ep" class="input" inputmode="numeric" maxlength="4" placeholder="Auto" oninput="updateTvPreview()">
-                        </div>
-                        <div class="field full">
-                            <label for="tv-filter">Episode Duration Filter</label>
-                            <select id="tv-filter" class="select" onchange="updateTvPreview()">
-                                <option value="1">Half-hour episodes (15–35 min)</option>
-                                <option value="2">Hour-long episodes (35–65 min)</option>
-                                <option value="3">All tracks (no duration filter)</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="preview-box">
-                        <div class="preview-line"><span class="preview-key">File</span><span class="preview-val" id="tv-preview-file">—</span></div>
-                        <div class="preview-line"><span class="preview-key">Dest</span><span class="preview-val" id="tv-preview-dest">—</span></div>
-                    </div>
-
-                    <div class="action-bar">
-                        <span class="sub">MakeMKV → Eject → Filter Tracks → HandBrake → Season Folder</span>
-                        <button class="btn primary" id="btn-start-tv" onclick="startTvRip()">Start TV Rip</button>
-                    </div>
+                <div class="nav-actions">
+                    <button class="btn" onclick="goStep('step-movie-year')">← Back</button>
                 </div>
+            </div>
+        </section>
 
-                <!-- PATHS & TOOLS -->
-                <div id="panel-paths" style="display: none; flex-direction: column; gap: 18px;">
-                    <div class="card">
-                        <div class="card-title-row">
-                            <h3 class="card-title">Tools &amp; Updates</h3>
-                            <button class="btn primary" id="btn-install-all-tools" style="padding: 8px 16px; font-size: 0.82rem;" onclick="installOrUpdateTool('install-all')">Install / Update All</button>
-                        </div>
-
-                        <div style="display: flex; flex-direction: column; gap: 12px;">
-                            <div class="action-bar" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border-subtle); border-radius: 10px;">
-                                <div>
-                                    <div style="font-size: 0.9rem; font-weight: 600;">MakeMKV</div>
-                                    <div class="sub" id="tool-makemkv-status">Checking...</div>
-                                </div>
-                                <button class="btn" id="btn-install-makemkv" style="padding: 7px 14px; font-size: 0.8rem;" onclick="installOrUpdateTool('install-makemkv')">Install / Update</button>
-                            </div>
-
-                            <div class="action-bar" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border-subtle); border-radius: 10px;">
-                                <div>
-                                    <div style="font-size: 0.9rem; font-weight: 600;">HandBrakeCLI &amp; ffprobe</div>
-                                    <div class="sub" id="tool-handbrake-status">Checking...</div>
-                                </div>
-                                <button class="btn" id="btn-install-handbrake" style="padding: 7px 14px; font-size: 0.8rem;" onclick="installOrUpdateTool('install-handbrake')">Install / Update</button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="card">
-                        <div class="card-title-row">
-                            <h3 class="card-title">MakeMKV Registration Key</h3>
-                            <span class="dep-pill" id="makemkv-key-badge"><span class="dot"></span>Checking...</span>
-                        </div>
-                        <div class="field">
-                            <label for="cfg-makemkv-key">Beta / License Key (writes to <code>~/.MakeMKV/settings.conf</code>)</label>
-                            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                                <input type="password" id="cfg-makemkv-key" class="input" style="flex: 1; min-width: 220px; font-family: monospace;" placeholder="T-..." autocomplete="off" onkeydown="if(event.key==='Enter') saveMakeMkvKey()">
-                                <button type="button" class="btn" id="btn-toggle-key-vis" style="padding: 10px 14px;" onclick="toggleMakeMkvKeyVis()">Show</button>
-                                <button type="button" class="btn" id="btn-fetch-makemkv-key" style="padding: 10px 14px;" onclick="fetchLatestMakeMkvKey()">Fetch Latest Key</button>
-                                <button type="button" class="btn primary" style="padding: 10px 18px;" onclick="saveMakeMkvKey()">Save Key</button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="card">
-                        <h3 class="card-title">Library &amp; Temp Paths</h3>
-                        <div class="form-grid">
-                            <div class="field full">
-                                <label for="cfg-movie-lib">Movies Library</label>
-                                <input type="text" id="cfg-movie-lib" class="input">
-                            </div>
-                            <div class="field full">
-                                <label for="cfg-tv-lib">TV Shows Library</label>
-                                <input type="text" id="cfg-tv-lib" class="input">
-                            </div>
-                            <div class="field">
-                                <label for="cfg-temp-main">Primary Temp Directory</label>
-                                <input type="text" id="cfg-temp-main" class="input">
-                            </div>
-                            <div class="field">
-                                <label for="cfg-temp-alt">Alternate Temp Directory</label>
-                                <input type="text" id="cfg-temp-alt" class="input">
-                            </div>
-                        </div>
-                        <div class="action-bar">
-                            <button class="btn" onclick="resetRipPaths()">Reset Defaults</button>
-                            <button class="btn primary" onclick="saveRipPaths()">Save Paths</button>
-                        </div>
-                    </div>
+        <!-- TV STEP 1: SHOW NAME -->
+        <section class="step-screen" id="step-tv-show">
+            <div class="step-inner">
+                <div class="step-eyebrow">TV Show • Step 1 of 4</div>
+                <h1 class="step-prompt">What's the show name?</h1>
+                <input type="text" id="tv-show" class="hero-input" placeholder="e.g. The Office" autocomplete="off" onkeydown="if(event.key==='Enter') nextFromTvShow()">
+                <div class="nav-actions">
+                    <button class="btn" onclick="goStep('step-mode')">← Back</button>
+                    <button class="btn primary" onclick="nextFromTvShow()">Continue →</button>
                 </div>
+            </div>
+        </section>
 
-                <!-- LIVE PROGRESS & LOGS -->
-                <div class="card" id="panel-progress" style="display: none;">
-                    <div class="card-title-row">
-                        <h3 class="card-title" id="rip-step-title">Working...</h3>
-                        <div style="display: flex; align-items: center; gap: 12px;">
-                            <span class="pct-text" id="rip-pct-label">0%</span>
-                            <button class="btn danger" id="btn-cancel-rip" style="padding: 6px 12px; font-size: 0.8rem;" onclick="cancelActiveRip()">Cancel</button>
-                        </div>
-                    </div>
+        <!-- TV STEP 2: SEASON -->
+        <section class="step-screen" id="step-tv-season">
+            <div class="step-inner">
+                <div class="step-eyebrow">TV Show • Step 2 of 4</div>
+                <h1 class="step-prompt">Which season?</h1>
+                <input type="text" id="tv-season" class="hero-input" style="max-width: 220px;" inputmode="numeric" maxlength="3" placeholder="1" autocomplete="off" onkeydown="if(event.key==='Enter') nextFromTvSeason()">
+                <div class="nav-actions">
+                    <button class="btn" onclick="goStep('step-tv-show')">← Back</button>
+                    <button class="btn primary" onclick="nextFromTvSeason()">Continue →</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- TV STEP 3: STARTING EPISODE -->
+        <section class="step-screen" id="step-tv-ep">
+            <div class="step-inner">
+                <div class="step-eyebrow">TV Show • Step 3 of 4</div>
+                <h1 class="step-prompt">Starting episode number?</h1>
+                <p class="step-sub" id="tv-ep-hint">Auto-detected from existing files in your Season folder.</p>
+                <input type="text" id="tv-start-ep" class="hero-input" style="max-width: 220px;" inputmode="numeric" maxlength="4" placeholder="1" autocomplete="off" onkeydown="if(event.key==='Enter') nextFromTvEp()">
+                <div class="nav-actions">
+                    <button class="btn" onclick="goStep('step-tv-season')">← Back</button>
+                    <button class="btn primary" onclick="nextFromTvEp()">Continue →</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- TV STEP 4: DURATION FILTER -->
+        <section class="step-screen" id="step-tv-filter">
+            <div class="step-inner">
+                <div class="step-eyebrow">TV Show • Step 4 of 4</div>
+                <h1 class="step-prompt">Episode length filter?</h1>
+                <div class="choice-grid cols-3">
+                    <button class="choice-card" id="tv-flt-1" onclick="chooseTvFilter('1')">
+                        <span class="choice-title">Half-Hour</span>
+                        <span class="choice-desc">15 – 35 min</span>
+                    </button>
+                    <button class="choice-card" id="tv-flt-2" onclick="chooseTvFilter('2')">
+                        <span class="choice-title">Hour-Long</span>
+                        <span class="choice-desc">35 – 65 min</span>
+                    </button>
+                    <button class="choice-card" id="tv-flt-3" onclick="chooseTvFilter('3')">
+                        <span class="choice-title">All Tracks</span>
+                        <span class="choice-desc">No filter</span>
+                    </button>
+                </div>
+                <div class="nav-actions">
+                    <button class="btn" onclick="goStep('step-tv-ep')">← Back</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- READY / CONFIRM STEP -->
+        <section class="step-screen" id="step-confirm">
+            <div class="step-inner">
+                <div class="step-eyebrow" id="confirm-eyebrow">Ready to Rip</div>
+                <h1 class="step-prompt" id="confirm-heading">Confirm details</h1>
+                <div class="summary-card" id="confirm-summary"></div>
+                <div class="nav-actions">
+                    <button class="btn" onclick="backFromConfirm()">← Edit</button>
+                    <button class="btn primary" id="btn-start-rip" onclick="startConfiguredRip()">Start Rip</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- RIPPING IN PROGRESS STEP -->
+        <section class="step-screen" id="step-ripping">
+            <div class="step-inner">
+                <img src="RipDisc.svg" alt="" class="hero-disc spinning">
+                <div class="step-eyebrow" id="rip-step-eyebrow">Working</div>
+                <h1 class="step-prompt" id="rip-step-title" style="font-size: 1.65rem;">Extracting tracks...</h1>
+                <div class="pct-big" id="rip-pct-label">0.0%</div>
+                <div class="progress-wrap">
                     <div class="progress-track"><div class="progress-fill" id="rip-progress-fill"></div></div>
-                    <div class="result-banner" id="rip-result-banner"></div>
-                    <pre class="log-box" id="rip-log-box"></pre>
+                </div>
+                <pre class="log-box" id="rip-log-box" style="display: none;"></pre>
+                <div class="nav-actions">
+                    <button class="btn" id="btn-toggle-logs" onclick="toggleRipLogs()">Show Logs</button>
+                    <button class="btn danger" id="btn-cancel-rip" onclick="cancelActiveRip()">Cancel Rip</button>
                 </div>
             </div>
-        </main>
+        </section>
+
+        <!-- DONE / ERROR STEP -->
+        <section class="step-screen" id="step-done">
+            <div class="step-inner">
+                <div class="result-circle success" id="done-icon-circle">
+                    <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                </div>
+                <div class="step-eyebrow" id="done-eyebrow">Finished</div>
+                <h1 class="step-prompt" id="done-title">Rip Complete</h1>
+                <p class="step-sub" id="done-sub"></p>
+                <div class="nav-actions">
+                    <button class="btn" onclick="ripAnotherDisc()">Rip Another</button>
+                    <button class="btn primary" onclick="finishAndGoHome()">Done</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- SETTINGS OVERLAY (OPENED BY GEAR ICON) -->
+    <div class="settings-overlay" id="rip-settings-overlay">
+        <div class="settings-header">
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <button class="btn" style="padding: 8px 14px;" onclick="closeRipSettings()">← Back</button>
+                <h2>RipDisc Settings</h2>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;" id="rip-deps-badges"></div>
+        </div>
+
+        <div class="settings-scroll">
+            <div class="settings-inner">
+                <!-- TOOLS & UPDATES -->
+                <div class="s-card">
+                    <div class="s-row">
+                        <h3>Tools &amp; Updates</h3>
+                        <button class="btn primary" id="btn-install-all-tools" style="padding: 8px 16px; font-size: 0.82rem;" onclick="installOrUpdateTool('install-all')">Install / Update All</button>
+                    </div>
+                    <div class="s-row" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border); border-radius: 10px;">
+                        <div>
+                            <div style="font-size: 0.9rem; font-weight: 600;">MakeMKV</div>
+                            <div class="s-sub" id="tool-makemkv-status">Checking...</div>
+                        </div>
+                        <button class="btn" id="btn-install-makemkv" style="padding: 7px 14px; font-size: 0.8rem;" onclick="installOrUpdateTool('install-makemkv')">Install / Update</button>
+                    </div>
+                    <div class="s-row" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border); border-radius: 10px;">
+                        <div>
+                            <div style="font-size: 0.9rem; font-weight: 600;">HandBrakeCLI &amp; ffprobe</div>
+                            <div class="s-sub" id="tool-handbrake-status">Checking...</div>
+                        </div>
+                        <button class="btn" id="btn-install-handbrake" style="padding: 7px 14px; font-size: 0.8rem;" onclick="installOrUpdateTool('install-handbrake')">Install / Update</button>
+                    </div>
+                    <pre class="log-box" id="settings-tool-log" style="display: none;"></pre>
+                </div>
+
+                <!-- MAKEMKV KEY -->
+                <div class="s-card">
+                    <div class="s-row">
+                        <h3>MakeMKV Registration Key</h3>
+                        <span class="dep-pill" id="makemkv-key-badge"><span class="dot"></span>Checking...</span>
+                    </div>
+                    <div class="s-field">
+                        <label for="cfg-makemkv-key">Beta / License Key (saved to ~/.MakeMKV/settings.conf)</label>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            <input type="password" id="cfg-makemkv-key" class="s-input" style="flex: 1; min-width: 210px; font-family: monospace;" placeholder="T-..." autocomplete="off" onkeydown="if(event.key==='Enter') saveMakeMkvKey()">
+                            <button type="button" class="btn" id="btn-toggle-key-vis" style="padding: 9px 14px;" onclick="toggleMakeMkvKeyVis()">Show</button>
+                            <button type="button" class="btn" id="btn-fetch-makemkv-key" style="padding: 9px 14px;" onclick="fetchLatestMakeMkvKey()">Fetch Latest Key</button>
+                            <button type="button" class="btn primary" style="padding: 9px 16px;" onclick="saveMakeMkvKey()">Save</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- TEMP DRIVE & LIBRARY PATHS -->
+                <div class="s-card">
+                    <div class="s-row">
+                        <div>
+                            <h3>Library &amp; Temp Paths</h3>
+                            <div class="s-sub" id="rip-temp-summary">Checking free space...</div>
+                        </div>
+                        <button class="btn" id="rip-btn-temp" style="padding: 7px 14px; font-size: 0.82rem;" onclick="toggleTempDrive()">Temp: Main</button>
+                    </div>
+                    <div class="s-grid">
+                        <div class="s-field full">
+                            <label for="cfg-movie-lib">Movies Library</label>
+                            <input type="text" id="cfg-movie-lib" class="s-input">
+                        </div>
+                        <div class="s-field full">
+                            <label for="cfg-tv-lib">TV Shows Library</label>
+                            <input type="text" id="cfg-tv-lib" class="s-input">
+                        </div>
+                        <div class="s-field">
+                            <label for="cfg-temp-main">Primary Temp Directory</label>
+                            <input type="text" id="cfg-temp-main" class="s-input">
+                        </div>
+                        <div class="s-field">
+                            <label for="cfg-temp-alt">Alternate Temp Directory</label>
+                            <input type="text" id="cfg-temp-alt" class="s-input">
+                        </div>
+                    </div>
+                    <div class="s-row" style="justify-content: flex-end;">
+                        <button class="btn" style="padding: 8px 14px;" onclick="resetRipPaths()">Reset Defaults</button>
+                        <button class="btn primary" style="padding: 8px 18px;" onclick="saveRipPaths()">Save Paths</button>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
+
+    <div class="toast" id="rip-toast"></div>
 
     <script>
         document.getElementById('rip-home-link').href = window.__HOST_HOME_URL;
