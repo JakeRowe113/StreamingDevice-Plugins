@@ -782,9 +782,10 @@
                         </div>
                         <div class="field">
                             <label for="cfg-makemkv-key">Beta / License Key (writes to <code>~/.MakeMKV/settings.conf</code>)</label>
-                            <div style="display: flex; gap: 8px; align-items: center;">
-                                <input type="password" id="cfg-makemkv-key" class="input" style="flex: 1; font-family: monospace;" placeholder="T-..." autocomplete="off" onkeydown="if(event.key==='Enter') saveMakeMkvKey()">
+                            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                                <input type="password" id="cfg-makemkv-key" class="input" style="flex: 1; min-width: 220px; font-family: monospace;" placeholder="T-..." autocomplete="off" onkeydown="if(event.key==='Enter') saveMakeMkvKey()">
                                 <button type="button" class="btn" id="btn-toggle-key-vis" style="padding: 10px 14px;" onclick="toggleMakeMkvKeyVis()">Show</button>
+                                <button type="button" class="btn" id="btn-fetch-makemkv-key" style="padding: 10px 14px;" onclick="fetchLatestMakeMkvKey()">Fetch Latest Key</button>
                                 <button type="button" class="btn primary" style="padding: 10px 18px;" onclick="saveMakeMkvKey()">Save Key</button>
                             </div>
                         </div>

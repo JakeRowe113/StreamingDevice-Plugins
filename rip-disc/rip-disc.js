@@ -4,6 +4,7 @@
     const fs = require('fs');
     const os = require('os');
     const path = require('path');
+    const https = require('https');
     const { execFile, spawn } = require('child_process');
     let ipcRenderer = null;
     try { ipcRenderer = require('electron').ipcRenderer; } catch (e) {}
@@ -538,6 +539,62 @@
             setResultBanner('error', 'Failed to write MakeMKV settings.conf.');
         }
         setBusy(false);
+    };
+
+    function fetchHttpsText(url, redirectsLeft = 4) {
+        return new Promise((resolve, reject) => {
+            const req = https.get(url, {
+                headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) StreamingDevice-RipDisc/1.6' }
+            }, (res) => {
+                if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
+                    res.resume();
+                    const nextUrl = new URL(res.headers.location, url).toString();
+                    fetchHttpsText(nextUrl, redirectsLeft - 1).then(resolve, reject);
+                    return;
+                }
+                if (res.statusCode < 200 || res.statusCode >= 300) {
+                    res.resume();
+                    reject(new Error(`HTTP ${res.statusCode} fetching MakeMKV forum`));
+                    return;
+                }
+                let data = '';
+                res.setEncoding('utf8');
+                res.on('data', chunk => { data += chunk; });
+                res.on('end', () => resolve(data));
+            });
+            req.setTimeout(10000, () => {
+                req.destroy();
+                reject(new Error('Timed out fetching MakeMKV beta key.'));
+            });
+            req.on('error', reject);
+        });
+    }
+
+    window.fetchLatestMakeMkvKey = async function () {
+        const btn = document.getElementById('btn-fetch-makemkv-key');
+        const input = document.getElementById('cfg-makemkv-key');
+        if (btn) { btn.disabled = true; btn.textContent = 'Fetching...'; }
+        setProgress('Fetching Latest MakeMKV Beta Key...', 35);
+        setResultBanner('', '');
+
+        try {
+            const html = await fetchHttpsText('https://forum.makemkv.com/forum/viewtopic.php?f=5&t=1053');
+            const codeMatch = html.match(/<code[^>]*>\s*(T-[A-Za-z0-9@_+=-]{40,100})\s*<\/code>/i);
+            const fallbackMatch = !codeMatch ? html.match(/\b(T-[A-Za-z0-9@_+=-]{50,100})\b/) : null;
+            const key = (codeMatch && codeMatch[1]) || (fallbackMatch && fallbackMatch[1]) || '';
+            if (!key) {
+                throw new Error('Could not find a beta key on the MakeMKV forum page (the key may be pending renewal).');
+            }
+            if (input) input.value = key;
+            window.saveMakeMkvKey();
+            appendLog(`✓ Pulled latest MakeMKV beta key from forum.makemkv.com`);
+            setResultBanner('success', '✓ Pulled and saved the latest MakeMKV beta key.');
+        } catch (err) {
+            setProgress('Fetch Failed', 0);
+            setResultBanner('error', err.message || 'Could not fetch MakeMKV beta key.');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Fetch Latest Key'; }
+        }
     };
 
     // --- Install / Update MakeMKV & HandBrakeCLI ---
