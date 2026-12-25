@@ -33,6 +33,12 @@
     let driveCaps = { model: '', dvd: true, bluray: true, uhdNative: false };
     let lastSuggestedDiscKey = '';
     let lastDiscMediaKey = '';
+    let scannedTitles = [];
+    let scannedDiscKey = '';
+    let scannedMinLength = 300;
+    let scannedRecommendedId = null;
+    let selectedTitleIds = [];
+    let scanningTitles = false;
     let tools = { makemkv: null, handbrake: null, ffprobe: null };
     let logLines = [];
     let toastTimer = null;
@@ -329,7 +335,7 @@
 
     window.chooseMovieFormat = function (fmt) {
         movieFormat = fmt === 'u' ? 'u' : (fmt === 'd' ? 'd' : 'b');
-        window.goStep('step-confirm');
+        openTrackSelection();
     };
 
     window.nextFromTvShow = function () {
@@ -367,11 +373,178 @@
 
     window.chooseTvFilter = function (flt) {
         tvFilter = ['1', '2', '3'].includes(flt) ? flt : '1';
+        openTrackSelection();
+    };
+
+    function getCurrentScanMinLength() {
+        if (ripMode === 'tv' && tvFilter === '3') return 0;
+        return 300;
+    }
+
+    function applyAutoTrackSelection() {
+        if (!Array.isArray(scannedTitles) || scannedTitles.length === 0) {
+            selectedTitleIds = [];
+            return;
+        }
+        if (ripMode === 'movie') {
+            selectedTitleIds = scannedRecommendedId !== null ? [scannedRecommendedId] : [scannedTitles[0].id];
+        } else {
+            const minM = tvFilter === '1' ? 15 : (tvFilter === '2' ? 35 : 0);
+            const maxM = tvFilter === '1' ? 35 : (tvFilter === '2' ? 65 : 0);
+            if (minM > 0) {
+                selectedTitleIds = scannedTitles
+                    .filter(t => t.durationMin >= minM && t.durationMin <= maxM)
+                    .map(t => t.id);
+                if (selectedTitleIds.length === 0) {
+                    selectedTitleIds = scannedTitles.map(t => t.id);
+                }
+            } else {
+                selectedTitleIds = scannedTitles.map(t => t.id);
+            }
+        }
+    }
+
+    function renderTrackListUi() {
+        const wrap = document.getElementById('track-list-wrap');
+        const sub = document.getElementById('tracks-sub');
+        const contBtn = document.getElementById('btn-continue-tracks');
+        const rescanBtn = document.getElementById('btn-rescan-tracks');
+        if (!wrap) return;
+
+        if (rescanBtn) rescanBtn.disabled = scanningTitles;
+
+        if (scanningTitles) {
+            wrap.innerHTML = '<div class="track-scan-state">Scanning disc table of contents with MakeMKV (usually 10–20 seconds)...</div>';
+            if (contBtn) contBtn.disabled = true;
+            return;
+        }
+
+        if (!scannedTitles || scannedTitles.length === 0) {
+            wrap.innerHTML = '<div class="track-scan-state">No tracks found above minimum length. You can Rescan or click Skip (Rip All).</div>';
+            if (contBtn) contBtn.disabled = true;
+            return;
+        }
+
+        if (sub) {
+            sub.textContent = ripMode === 'movie'
+                ? `${scannedTitles.length} track${scannedTitles.length === 1 ? '' : 's'} found — largest track is pre-selected. Only the selected track will be ripped.`
+                : `${scannedTitles.length} track${scannedTitles.length === 1 ? '' : 's'} found — ${selectedTitleIds.length} selected. Click to toggle tracks before ripping.`;
+        }
+
+        const isRadio = ripMode === 'movie';
+        wrap.innerHTML = scannedTitles.map(t => {
+            const isSel = selectedTitleIds.includes(t.id);
+            const isMain = t.id === scannedRecommendedId;
+            const metaParts = [];
+            if (t.duration) metaParts.push(t.duration);
+            if (t.sizeText) metaParts.push(t.sizeText);
+            if (t.resolution) metaParts.push(t.resolution);
+            if (t.chapters) metaParts.push(`${t.chapters} ch`);
+            if (t.sourceFile) metaParts.push(t.sourceFile);
+            const label = t.name ? `Title #${t.id} — ${t.name}` : `Title #${t.id}`;
+            return `
+                <button type="button" class="track-item ${isRadio ? 'radio' : ''} ${isSel ? 'selected' : ''}" onclick="toggleTrackSelection(${t.id})">
+                    <div class="track-left">
+                        <span class="track-check">${isSel ? '✓' : ''}</span>
+                        <div class="track-main">
+                            <span class="track-title">${escapeHtml(label)}</span>
+                            <span class="track-meta">${escapeHtml(metaParts.join(' • ') || 'Optical track')}</span>
+                        </div>
+                    </div>
+                    <div class="track-right">
+                        ${isMain && isRadio ? '<span class="track-badge main">Main Feature</span>' : ''}
+                        ${t.sizeText ? `<span class="track-badge">${escapeHtml(t.sizeText)}</span>` : ''}
+                    </div>
+                </button>
+            `;
+        }).join('');
+
+        if (contBtn) {
+            contBtn.disabled = selectedTitleIds.length === 0;
+            contBtn.textContent = isRadio
+                ? 'Continue →'
+                : `Continue (${selectedTitleIds.length} selected) →`;
+        }
+    }
+
+    window.toggleTrackSelection = function (id) {
+        if (ripMode === 'movie') {
+            selectedTitleIds = [id];
+        } else {
+            if (selectedTitleIds.includes(id)) {
+                selectedTitleIds = selectedTitleIds.filter(x => x !== id);
+            } else {
+                selectedTitleIds = selectedTitleIds.concat(id).sort((a, b) => a - b);
+            }
+        }
+        renderTrackListUi();
+    };
+
+    async function openTrackSelection() {
+        const eyebrow = document.getElementById('tracks-eyebrow');
+        const prompt = document.getElementById('tracks-prompt');
+        if (eyebrow) eyebrow.textContent = ripMode === 'movie' ? 'Movie • Track Selection' : 'TV Show • Track Selection';
+        if (prompt) prompt.textContent = ripMode === 'movie' ? 'Which track is the movie?' : 'Select episodes to rip';
+        window.goStep('step-select-tracks');
+        await window.scanDiscTitlesForSelection(false);
+    }
+
+    window.scanDiscTitlesForSelection = async function (force = false) {
+        if (!ipcRenderer) {
+            selectedTitleIds = [];
+            window.goStep('step-confirm');
+            return;
+        }
+        const minLen = getCurrentScanMinLength();
+        const key = `${discRawLabel || discDisplayLabel}|${minLen}`;
+        if (!force && scannedDiscKey === key && scannedTitles.length > 0) {
+            applyAutoTrackSelection();
+            renderTrackListUi();
+            return;
+        }
+        if (scanningTitles) return;
+        scanningTitles = true;
+        scannedTitles = [];
+        selectedTitleIds = [];
+        renderTrackListUi();
+        try {
+            const res = await ipcRenderer.invoke('rip-disc-scan-titles', { minLength: minLen });
+            if (res && res.ok) {
+                scannedTitles = Array.isArray(res.titles) ? res.titles : [];
+                scannedMinLength = Number.isFinite(Number(res.minLength)) ? res.minLength : minLen;
+                scannedRecommendedId = res.recommendedMainId !== undefined ? res.recommendedMainId : null;
+                scannedDiscKey = key;
+                applyAutoTrackSelection();
+            } else {
+                showToast((res && res.message) || 'Could not scan disc tracks.');
+            }
+        } catch (err) {
+            showToast(err.message || 'Disc scan failed.');
+        } finally {
+            scanningTitles = false;
+            renderTrackListUi();
+        }
+    };
+
+    window.skipTrackSelection = function () {
+        selectedTitleIds = [];
         window.goStep('step-confirm');
     };
 
-    window.backFromConfirm = function () {
+    window.continueFromTrackSelection = function () {
+        if (selectedTitleIds.length === 0) {
+            showToast('Select at least one track, or click Skip (Rip All).');
+            return;
+        }
+        window.goStep('step-confirm');
+    };
+
+    window.backFromTrackSelection = function () {
         window.goStep(ripMode === 'movie' ? 'step-movie-format' : 'step-tv-filter', 'back');
+    };
+
+    window.backFromConfirm = function () {
+        window.goStep('step-select-tracks', 'back');
     };
 
     function renderConfirmSummary() {
@@ -393,6 +566,12 @@
                 ? '4K UHD (2160p) • MKV + All Subtitles'
                 : (movieFormat === 'b' ? 'Blu-Ray (1080p) • MKV + All Subtitles' : 'DVD (480p) • MKV + All Subtitles');
             rows.push(['Format', fmtLabel]);
+            if (selectedTitleIds.length > 0) {
+                const chosen = scannedTitles.find(t => t.id === selectedTitleIds[0]);
+                rows.push(['Track', chosen ? `Title #${chosen.id} (${chosen.duration || '?'} • ${chosen.sizeText || '?'})` : `Title #${selectedTitleIds[0]}`]);
+            } else {
+                rows.push(['Track', 'All tracks (auto-pick largest)']);
+            }
             rows.push(['Library', path.join(cfg.movieLib, year)]);
         } else {
             const show = (document.getElementById('tv-show')?.value || '').trim();
@@ -406,7 +585,11 @@
             if (eyebrow) eyebrow.textContent = 'Ready to Rip • TV Show';
             if (heading) heading.textContent = `${show} — Season ${seasonNum}`;
             rows.push(['Output', `${show} - S${sPad}E${ePad}.mkv ...`]);
-            rows.push(['Filter', filterLabels[tvFilter] || 'Half-hour']);
+            if (selectedTitleIds.length > 0) {
+                rows.push(['Tracks', `${selectedTitleIds.length} selected (Titles ${selectedTitleIds.map(id => `#${id}`).join(', ')})`]);
+            } else {
+                rows.push(['Filter', filterLabels[tvFilter] || 'Half-hour']);
+            }
             rows.push(['Library', seasonFolder]);
         }
         rows.push(['Disc', discReady ? discDisplayLabel : 'No disc detected']);
@@ -601,6 +784,9 @@
                 }
             } else {
                 lastDiscMediaKey = '';
+                scannedDiscKey = '';
+                scannedTitles = [];
+                selectedTitleIds = [];
                 discDisplayLabel = 'No disc inserted';
                 if (badge) badge.className = 'disc-pill warn';
                 if (text) text.textContent = discDisplayLabel;
@@ -1293,6 +1479,8 @@
                 format: movieFormat,
                 uhdMode: cfg.uhdMode === 'remux' ? 'remux' : 'encode',
                 hwAccel: cfg.hwAccel === 'cpu' ? 'cpu' : 'auto',
+                selectedTitleIds: selectedTitleIds.slice(),
+                scanMinLength: scannedMinLength,
                 tempDir: getActiveTempDir(),
                 movieLib: cfg.movieLib
             };
@@ -1310,6 +1498,8 @@
                 tvFilter,
                 uhdMode: cfg.uhdMode === 'remux' ? 'remux' : 'encode',
                 hwAccel: cfg.hwAccel === 'cpu' ? 'cpu' : 'auto',
+                selectedTitleIds: selectedTitleIds.slice(),
+                scanMinLength: scannedMinLength,
                 tempDir: getActiveTempDir(),
                 tvLib: cfg.tvLib
             };

@@ -1070,6 +1070,131 @@
             .choice-grid, .choice-grid.cols-3, .s-grid { grid-template-columns: 1fr; }
             .topbar { padding: 0 18px; }
         }
+        /* === TRACK SELECTION LIST === */
+        .track-list-wrap {
+            width: 100%;
+            max-width: 680px;
+            max-height: 44vh;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 4px 2px;
+        }
+
+        .track-item {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            padding: 13px 16px;
+            border-radius: 14px;
+            background: rgba(17, 17, 21, 0.84);
+            backdrop-filter: blur(12px);
+            border: 1px solid var(--border);
+            color: var(--text);
+            text-align: left;
+            cursor: pointer;
+            font-family: inherit;
+            transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+        }
+
+        .track-item:hover, .track-item:focus {
+            background: var(--surface-hover);
+            border-color: var(--border-strong);
+            outline: none;
+        }
+
+        .track-item.selected {
+            background: rgba(74, 222, 128, 0.11);
+            border-color: rgba(74, 222, 128, 0.55);
+        }
+
+        .track-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+        }
+
+        .track-check {
+            width: 22px;
+            height: 22px;
+            border-radius: 7px;
+            border: 1.5px solid var(--border-strong);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            color: #070709;
+            background: transparent;
+            font-size: 0.78rem;
+            font-weight: 800;
+        }
+
+        .track-item.radio .track-check {
+            border-radius: 50%;
+        }
+
+        .track-item.selected .track-check {
+            background: var(--success);
+            border-color: var(--success);
+        }
+
+        .track-main {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            min-width: 0;
+        }
+
+        .track-title {
+            font-size: 0.94rem;
+            font-weight: 650;
+            color: #ffffff;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .track-meta {
+            font-size: 0.78rem;
+            color: var(--soft);
+        }
+
+        .track-right {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+
+        .track-badge {
+            padding: 4px 9px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 650;
+            background: rgba(255, 255, 255, 0.06);
+            color: var(--soft);
+            border: 1px solid var(--border);
+        }
+
+        .track-badge.main {
+            background: rgba(238, 165, 9, 0.14);
+            color: #fbbf24;
+            border-color: rgba(238, 165, 9, 0.35);
+        }
+
+        .track-scan-state {
+            padding: 28px 20px;
+            border-radius: 16px;
+            background: rgba(17, 17, 21, 0.78);
+            border: 1px solid var(--border);
+            color: var(--soft);
+            font-size: 0.9rem;
+            text-align: center;
+        }
     </style>
 </head>
 <body>
@@ -1294,6 +1419,24 @@
                 </div>
                 <div class="nav-actions">
                     <button class="btn" onclick="goStep('step-tv-ep', 'back')">← Back</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- SELECT TRACK(S) STEP -->
+        <section class="step-screen" id="step-select-tracks">
+            <div class="step-inner">
+                <div class="step-eyebrow" id="tracks-eyebrow">Disc Tracks</div>
+                <h1 class="step-prompt" id="tracks-prompt">Select track to rip</h1>
+                <p class="step-sub" id="tracks-sub">Scanning disc table of contents so only the selected track(s) are ripped...</p>
+                <div class="track-list-wrap" id="track-list-wrap">
+                    <div class="track-scan-state">Scanning disc with MakeMKV...</div>
+                </div>
+                <div class="nav-actions">
+                    <button class="btn" onclick="backFromTrackSelection()">← Back</button>
+                    <button class="btn" id="btn-rescan-tracks" onclick="scanDiscTitlesForSelection(true)">Rescan</button>
+                    <button class="btn" id="btn-skip-tracks" onclick="skipTrackSelection()">Skip (Rip All)</button>
+                    <button class="btn primary" id="btn-continue-tracks" onclick="continueFromTrackSelection()" disabled>Continue →</button>
                 </div>
             </div>
         </section>
