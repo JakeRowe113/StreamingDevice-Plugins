@@ -87,6 +87,23 @@ move_to_library() {
     fi
 }
 
+kill_rippers() {
+    # Terminate any active MakeMKV / HandBrake processes owned by the kiosk user (or all if unspecified)
+    # Runs as root/unconfined so Snap AppArmor (snap.makemkv.makemkvcon) cannot block SIGTERM/SIGKILL
+    # from the streaming-device-electron profile.
+    local target_user="${1:-kiosk}"
+    if id "${target_user}" >/dev/null 2>&1; then
+        pkill -9 -u "${target_user}" -x makemkvcon >/dev/null 2>&1 || true
+        pkill -9 -u "${target_user}" -x mmccextr >/dev/null 2>&1 || true
+        pkill -9 -u "${target_user}" -x HandBrakeCLI >/dev/null 2>&1 || true
+    else
+        pkill -9 -x makemkvcon >/dev/null 2>&1 || true
+        pkill -9 -x mmccextr >/dev/null 2>&1 || true
+        pkill -9 -x HandBrakeCLI >/dev/null 2>&1 || true
+    fi
+    echo "Stopped ripper processes."
+}
+
 case "${ACTION}" in
     install-makemkv)
         install_makemkv
@@ -104,8 +121,11 @@ case "${ACTION}" in
     move-to-library)
         move_to_library "${2:-}" "${3:-}"
         ;;
+    kill-rippers)
+        kill_rippers "${2:-kiosk}"
+        ;;
     *)
-        echo "Usage: $0 {install-makemkv|install-handbrake|install-all|eject-disc|move-to-library <src.mkv> <dest_dir>}" >&2
+        echo "Usage: $0 {install-makemkv|install-handbrake|install-all|eject-disc|move-to-library <src.mkv> <dest_dir>|kill-rippers [user]}" >&2
         exit 1
         ;;
 esac
