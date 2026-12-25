@@ -26,6 +26,8 @@
     let activeJob = null;
     let discReady = false;
     let discDisplayLabel = 'No disc inserted';
+    let discRawLabel = '';
+    let lastSuggestedDiscKey = '';
     let lastDiscMediaKey = '';
     let tools = { makemkv: null, handbrake: null, ffprobe: null };
     let logLines = [];
@@ -107,19 +109,96 @@
         document.body.classList.toggle('state-done', nextId === 'step-done');
         if (nextId !== 'step-done') document.body.classList.remove('state-done-ok');
 
-        // Auto-focus input on text steps if using keyboard/mouse
+        // Auto-focus & select input on text steps if using keyboard/mouse
         setTimeout(() => {
             const inp = nextEl.querySelector('input.hero-input');
             if (inp && !document.body.classList.contains('gp-nav-active')) {
-                try { inp.focus(); } catch (e) {}
+                try {
+                    inp.focus();
+                    if (inp.value && typeof inp.select === 'function') inp.select();
+                } catch (e) {}
             }
         }, 180);
 
         if (nextId === 'step-confirm') renderConfirmSummary();
     };
 
+    function parseDiscNameSuggestion(rawLabel) {
+        const raw = String(rawLabel || '').trim();
+        if (!raw) return { title: '', year: '', season: '' };
+        let cleaned = raw.replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+        // Extract optional 4-digit year (1920-2039)
+        let year = '';
+        const ym = cleaned.match(/\b(19[2-9]\d|20[0-3]\d)\b/);
+        if (ym) {
+            year = ym[1];
+            cleaned = cleaned.replace(ym[0], ' ');
+        }
+
+        // Extract optional season token (S1, S02, SEASON 3)
+        let season = '';
+        const sm = cleaned.match(/\b(?:season\s*|s0?)(\d{1,2})\b/i);
+        if (sm) {
+            season = String(parseInt(sm[1], 10));
+            cleaned = cleaned.replace(sm[0], ' ');
+        }
+
+        // Strip common disc suffixes (D1, DISC 2, BD, DVD, NTSC, PAL, 1080P, etc.)
+        cleaned = cleaned
+            .replace(/\b(?:disc|disk|d)\s*\d+\b/gi, ' ')
+            .replace(/\b(?:bd|bluray|blu\s*ray|dvd|uhd|4k|1080p|480p|ntsc|pal|widescreen|fullscreen|ws|fs|r1|us|uk)\b/gi, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        const smallWords = new Set(['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'in', 'nor', 'of', 'on', 'or', 'per', 'the', 'to', 'vs']);
+        const title = cleaned
+            .toLowerCase()
+            .split(' ')
+            .filter(Boolean)
+            .map((w, idx, arr) => {
+                if (idx > 0 && idx < arr.length - 1 && smallWords.has(w)) return w;
+                return w.charAt(0).toUpperCase() + w.slice(1);
+            })
+            .join(' ');
+
+        return { title, year, season };
+    }
+
+    function applyDiscSuggestionForMode(mode) {
+        const isMovie = mode === 'movie';
+        const inputEl = document.getElementById(isMovie ? 'movie-title' : 'tv-show');
+        const hintEl = document.getElementById(isMovie ? 'movie-title-hint' : 'tv-show-hint');
+        if (!inputEl) return;
+
+        const suggestion = parseDiscNameSuggestion(discRawLabel);
+        const sugKey = `${mode}|${discRawLabel}`;
+
+        if (suggestion.title) {
+            if (!inputEl.value.trim() || lastSuggestedDiscKey !== sugKey) {
+                inputEl.value = suggestion.title;
+                lastSuggestedDiscKey = sugKey;
+            }
+            if (isMovie && suggestion.year) {
+                const yearEl = document.getElementById('movie-year');
+                if (yearEl && !yearEl.value.trim()) yearEl.value = suggestion.year;
+            }
+            if (!isMovie && suggestion.season) {
+                const seasonEl = document.getElementById('tv-season');
+                if (seasonEl && !seasonEl.value.trim()) seasonEl.value = suggestion.season;
+            }
+            if (hintEl) {
+                hintEl.textContent = `Pre-filled from disc label "${discRawLabel}" — please verify or edit the title before continuing.`;
+                hintEl.style.display = 'block';
+            }
+        } else if (hintEl) {
+            hintEl.style.display = 'none';
+        }
+    }
+
     window.chooseRipMode = function (mode) {
         ripMode = mode === 'tv' ? 'tv' : 'movie';
+        applyDiscSuggestionForMode(ripMode);
         window.goStep(ripMode === 'movie' ? 'step-movie-title' : 'step-tv-show');
     };
 
@@ -324,6 +403,7 @@
 
         if (!dev) {
             discReady = false;
+            discRawLabel = '';
             discDisplayLabel = 'No optical drive';
             lastDiscMediaKey = '';
             if (badge) badge.className = 'disc-pill';
@@ -339,11 +419,12 @@
             }
 
             const hasMedia = props.ID_CDROM_MEDIA === '1';
-            let label = (props.ID_FS_LABEL || '').replace(/_/g, ' ').trim();
-            if (hasMedia && !label) {
+            let rawLabel = (props.ID_FS_LABEL || '').trim();
+            if (hasMedia && !rawLabel) {
                 const lbRes = await runCmd('lsblk', ['-no', 'LABEL', dev], 2000);
-                if (lbRes.ok) label = lbRes.stdout.trim().split('\n')[0].replace(/_/g, ' ').trim();
+                if (lbRes.ok) rawLabel = lbRes.stdout.trim().split('\n')[0].trim();
             }
+            let label = rawLabel.replace(/_/g, ' ').trim();
 
             let mediaType = '';
             if (props.ID_CDROM_MEDIA_BD === '1') mediaType = 'Blu-Ray';
@@ -351,6 +432,7 @@
             else if (props.ID_CDROM_MEDIA_CD === '1') mediaType = 'CD';
 
             discReady = hasMedia;
+            discRawLabel = hasMedia ? rawLabel : '';
             if (hasMedia) {
                 discDisplayLabel = label
                     ? (mediaType ? `${label} (${mediaType})` : label)
@@ -612,6 +694,50 @@
         window.location.href = window.__HOST_HOME_URL;
     };
 
+    window.retryPendingTransferNow = async function () {
+        if (!ipcRenderer) return;
+        const res = await ipcRenderer.invoke('rip-disc-retry-transfer', {
+            movieLib: cfg.movieLib,
+            tvLib: cfg.tvLib
+        });
+        if (res && res.state) {
+            applyBackgroundRipState(res.state);
+        }
+        if (res && res.ok) {
+            showToast('Moved rip to SMB library!');
+        } else if (res && res.message) {
+            showToast(res.message);
+        }
+    };
+
+    window.discardPendingTransfer = async function () {
+        if (!ipcRenderer) return;
+        const res = await ipcRenderer.invoke('rip-disc-discard-pending', { cleanTemp: false });
+        if (res && res.state) applyBackgroundRipState(res.state);
+        showToast('Pending transfer dismissed (temp files kept)');
+    };
+
+    function renderPendingTransferBanner(pending) {
+        const banner = document.getElementById('pending-transfer-banner');
+        const text = document.getElementById('pending-transfer-text');
+        const retryDoneBtn = document.getElementById('btn-retry-smb-done');
+        const settingsDoneBtn = document.getElementById('btn-open-settings-done');
+        const doneHomeBtn = document.getElementById('btn-done-home');
+        const hasPending = Boolean(pending && Array.isArray(pending.files) && pending.files.length > 0);
+
+        if (banner && text) {
+            if (hasPending) {
+                text.textContent = `${pending.summary || pending.files.length + ' file(s)'} → ${pending.destDir}`;
+                banner.style.display = 'flex';
+            } else {
+                banner.style.display = 'none';
+            }
+        }
+        if (retryDoneBtn) retryDoneBtn.style.display = hasPending ? '' : 'none';
+        if (settingsDoneBtn) settingsDoneBtn.style.display = hasPending ? '' : 'none';
+        if (doneHomeBtn) doneHomeBtn.className = hasPending ? 'btn' : 'btn primary';
+    }
+
     // === MAKEMKV KEY ===
     function getMakeMkvConfPaths() {
         const home = os.homedir();
@@ -777,6 +903,7 @@
         const wasActive = Boolean(activeJob);
         activeJob = st.active ? { background: true } : null;
         setBusy(Boolean(st.active));
+        renderPendingTransferBanner(st.pendingTransfer);
 
         if (Array.isArray(st.logs)) {
             logLines = st.logs.slice();

@@ -1149,6 +1149,21 @@
                         <span class="choice-desc">Filter &amp; number episodes into Season folder</span>
                     </button>
                 </div>
+
+                <!-- PENDING FAILED TRANSFER BANNER -->
+                <div class="summary-card" id="pending-transfer-banner" style="display: none; border-color: rgba(251, 191, 36, 0.38); background: rgba(251, 191, 36, 0.07);">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                        <div>
+                            <div style="font-size: 0.9rem; font-weight: 650; color: #fbbf24;">Unsaved Rip Ready to Transfer</div>
+                            <div class="s-sub" id="pending-transfer-text" style="color: #d4d4d8; margin-top: 2px;"></div>
+                        </div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            <button class="btn primary" style="padding: 8px 14px; font-size: 0.82rem;" onclick="retryPendingTransferNow()">Retry SMB Transfer</button>
+                            <button class="btn" style="padding: 8px 12px; font-size: 0.82rem;" onclick="openRipSettings()">⚙ Paths</button>
+                            <button class="btn danger" style="padding: 8px 12px; font-size: 0.82rem;" onclick="discardPendingTransfer()">Discard</button>
+                        </div>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -1157,6 +1172,7 @@
             <div class="step-inner">
                 <div class="step-eyebrow">Movie • Step 1 of 3</div>
                 <h1 class="step-prompt">What's the movie title?</h1>
+                <p class="step-sub" id="movie-title-hint" style="display: none;"></p>
                 <input type="text" id="movie-title" class="hero-input" placeholder="e.g. Interstellar" autocomplete="off" onkeydown="if(event.key==='Enter') nextFromMovieTitle()">
                 <div class="nav-actions">
                     <button class="btn" onclick="goStep('step-mode', 'back')">← Back</button>
@@ -1206,6 +1222,7 @@
             <div class="step-inner">
                 <div class="step-eyebrow">TV Show • Step 1 of 4</div>
                 <h1 class="step-prompt">What's the show name?</h1>
+                <p class="step-sub" id="tv-show-hint" style="display: none;"></p>
                 <input type="text" id="tv-show" class="hero-input" placeholder="e.g. The Office" autocomplete="off" onkeydown="if(event.key==='Enter') nextFromTvShow()">
                 <div class="nav-actions">
                     <button class="btn" onclick="goStep('step-mode', 'back')">← Back</button>
@@ -1310,8 +1327,10 @@
                 <h1 class="step-prompt" id="done-title">Rip Complete</h1>
                 <p class="step-sub" id="done-sub"></p>
                 <div class="nav-actions">
+                    <button class="btn primary" id="btn-retry-smb-done" style="display: none;" onclick="retryPendingTransferNow()">Retry SMB Transfer</button>
+                    <button class="btn" id="btn-open-settings-done" style="display: none;" onclick="openRipSettings()">⚙ Check Paths</button>
                     <button class="btn" onclick="ripAnotherDisc()">Rip Another</button>
-                    <button class="btn primary" onclick="finishAndGoHome()">Done</button>
+                    <button class="btn primary" id="btn-done-home" onclick="finishAndGoHome()">Done</button>
                 </div>
             </div>
         </section>
