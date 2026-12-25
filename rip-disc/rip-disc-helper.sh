@@ -53,9 +53,9 @@ eject_disc() {
         echo "No optical drive found." >&2
         exit 1
     fi
-    umount "${dev}" >/dev/null 2>&1 || true
+    umount "${dev}" >/dev/null 2>&1 || umount -l "${dev}" >/dev/null 2>&1 || true
     eject -i off "${dev}" >/dev/null 2>&1 || true
-    eject "${dev}"
+    eject "${dev}" 2>/dev/null || eject -m -F "${dev}"
     echo "Ejected ${dev}"
 }
 
