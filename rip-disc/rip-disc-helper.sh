@@ -88,18 +88,23 @@ move_to_library() {
 }
 
 kill_rippers() {
-    # Terminate any active MakeMKV / HandBrake processes owned by the kiosk user (or all if unspecified)
-    # Runs as root/unconfined so Snap AppArmor (snap.makemkv.makemkvcon) cannot block SIGTERM/SIGKILL
-    # from the streaming-device-electron profile.
+    # Terminate any active MakeMKV / HandBrake processes owned by the kiosk user (or all if unspecified).
+    # Electron runs under AppArmor profile "streaming-device-electron", which children (including sudo)
+    # inherit. Snap's snap.makemkv.makemkvcon only accepts signals from literal "unconfined", so we
+    # transition via aa-exec -p unconfined before invoking pkill.
     local target_user="${1:-kiosk}"
+    local run_pkill=(pkill)
+    if command -v aa-exec >/dev/null 2>&1; then
+        run_pkill=(aa-exec -p unconfined -- pkill)
+    fi
     if id "${target_user}" >/dev/null 2>&1; then
-        pkill -9 -u "${target_user}" -x makemkvcon >/dev/null 2>&1 || true
-        pkill -9 -u "${target_user}" -x mmccextr >/dev/null 2>&1 || true
-        pkill -9 -u "${target_user}" -x HandBrakeCLI >/dev/null 2>&1 || true
+        "${run_pkill[@]}" -9 -u "${target_user}" -x makemkvcon >/dev/null 2>&1 || true
+        "${run_pkill[@]}" -9 -u "${target_user}" -x mmccextr >/dev/null 2>&1 || true
+        "${run_pkill[@]}" -9 -u "${target_user}" -x HandBrakeCLI >/dev/null 2>&1 || true
     else
-        pkill -9 -x makemkvcon >/dev/null 2>&1 || true
-        pkill -9 -x mmccextr >/dev/null 2>&1 || true
-        pkill -9 -x HandBrakeCLI >/dev/null 2>&1 || true
+        "${run_pkill[@]}" -9 -x makemkvcon >/dev/null 2>&1 || true
+        "${run_pkill[@]}" -9 -x mmccextr >/dev/null 2>&1 || true
+        "${run_pkill[@]}" -9 -x HandBrakeCLI >/dev/null 2>&1 || true
     fi
     echo "Stopped ripper processes."
 }
