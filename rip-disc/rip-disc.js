@@ -327,6 +327,7 @@
         loadMakeMkvKeyUi();
         detectTools();
         refreshDriveAndSpace();
+        loadRipSmbMounts();
     };
 
     window.closeRipSettings = function () {
@@ -851,6 +852,165 @@
             showToast(err.message || 'Could not fetch MakeMKV beta key');
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = 'Fetch Latest Key'; }
+        }
+    };
+
+    // === SMB NETWORK SHARES (MOUNT, CREDENTIALS & VERIFY) ===
+    window.toggleRipSmbForm = function (forceState) {
+        const form = document.getElementById('rip-smb-form');
+        const btn = document.getElementById('btn-rip-smb-form');
+        if (!form) return;
+        const show = typeof forceState === 'boolean' ? forceState : form.style.display === 'none';
+        form.style.display = show ? 'flex' : 'none';
+        if (btn) btn.textContent = show ? 'Close' : '+ Add SMB Mount';
+    };
+
+    window.toggleRipSmbPassVis = function () {
+        const inp = document.getElementById('rip-smb-pass');
+        const btn = document.getElementById('btn-rip-smb-pass-vis');
+        if (!inp || !btn) return;
+        const show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        btn.textContent = show ? 'Hide' : 'Show';
+    };
+
+    async function loadRipSmbMounts() {
+        const listEl = document.getElementById('rip-smb-list');
+        const subEl = document.getElementById('rip-smb-sub');
+        if (!listEl || !ipcRenderer) return;
+        try {
+            const res = await ipcRenderer.invoke('smb-list-mounts');
+            const mounts = (res && Array.isArray(res.mounts)) ? res.mounts : [];
+            if (subEl) {
+                const active = mounts.filter(m => m.mounted).length;
+                subEl.textContent = mounts.length > 0
+                    ? `${active} mounted • ${mounts.length} SMB share${mounts.length === 1 ? '' : 's'}`
+                    : 'Verify read/write access or mount an SMB share under /mnt/';
+            }
+            if (mounts.length === 0) {
+                listEl.innerHTML = '<div class="s-sub">No SMB shares currently mounted.</div>';
+                return;
+            }
+            listEl.innerHTML = mounts.map(m => {
+                const safeMp = escapeHtml(m.mountPoint);
+                const safeShare = escapeHtml(m.share);
+                const isUnderMnt = /^\/mnt\/[a-zA-Z0-9._-]+$/.test(m.mountPoint);
+                const vid = `rip-smb-v-${encodeURIComponent(m.mountPoint).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+                const meta = [safeShare, m.freeSpace ? escapeHtml(m.freeSpace) : '', m.persistent ? 'Auto-mount' : ''].filter(Boolean).join(' • ');
+                return `
+                    <div class="s-row" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border); border-radius: 10px;">
+                        <div style="min-width: 0; flex: 1;">
+                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                <span style="font-family: monospace; font-size: 0.88rem; font-weight: 650;">${safeMp}</span>
+                                <span class="dep-pill ${m.mounted ? 'ready' : ''}"><span class="dot"></span>${m.mounted ? 'Mounted' : 'Offline'}</span>
+                                <span class="dep-pill" id="${vid}" style="display: none;"></span>
+                            </div>
+                            <div class="s-sub" style="margin-top: 2px;">${meta}</div>
+                        </div>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            <button class="btn" style="padding: 6px 11px; font-size: 0.78rem;" onclick="verifyRipSmbShare('${safeMp}')">Verify</button>
+                            ${isUnderMnt && m.mounted ? `<button class="btn" style="padding: 6px 11px; font-size: 0.78rem;" onclick="unmountRipSmbShare('${safeMp}', false)">Unmount</button>` : ''}
+                            ${isUnderMnt ? `<button class="btn danger" style="padding: 6px 11px; font-size: 0.78rem;" onclick="unmountRipSmbShare('${safeMp}', true)">Remove</button>` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        } catch (e) {
+            listEl.innerHTML = '<div class="s-sub">Could not query SMB mounts.</div>';
+        }
+    }
+
+    window.verifyRipSmbShare = async function (mountPoint, silent = false) {
+        if (!ipcRenderer || !mountPoint) return null;
+        const vid = `rip-smb-v-${encodeURIComponent(mountPoint).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        const badge = document.getElementById(vid);
+        if (badge) {
+            badge.style.display = 'inline-flex';
+            badge.className = 'dep-pill';
+            badge.innerHTML = '<span class="dot"></span>Checking...';
+        }
+        try {
+            const res = await ipcRenderer.invoke('smb-verify', { mountPoint });
+            if (badge) {
+                badge.style.display = 'inline-flex';
+                if (res && res.mounted && res.readable && res.writable) {
+                    badge.className = 'dep-pill ready';
+                    badge.innerHTML = '<span class="dot"></span>Read/Write OK';
+                } else if (res && res.mounted && res.readable) {
+                    badge.className = 'dep-pill';
+                    badge.style.color = '#fbbf24';
+                    badge.innerHTML = '<span class="dot"></span>Read-Only';
+                } else {
+                    badge.className = 'dep-pill error';
+                    badge.innerHTML = '<span class="dot"></span>Unreachable';
+                }
+            }
+            if (!silent) showToast(`${mountPoint}: ${(res && res.message) || 'Verification failed'}`);
+            return res;
+        } catch (e) {
+            if (badge) {
+                badge.style.display = 'inline-flex';
+                badge.className = 'dep-pill error';
+                badge.innerHTML = '<span class="dot"></span>Error';
+            }
+            return null;
+        }
+    };
+
+    window.verifyAllRipSmbMounts = async function () {
+        if (!ipcRenderer) return;
+        const res = await ipcRenderer.invoke('smb-list-mounts');
+        const mounts = (res && Array.isArray(res.mounts)) ? res.mounts : [];
+        if (mounts.length === 0) { showToast('No SMB shares to verify.'); return; }
+        const results = await Promise.all(mounts.map(m => window.verifyRipSmbShare(m.mountPoint, true)));
+        const rw = results.filter(r => r && r.writable).length;
+        const ro = results.filter(r => r && r.readable && !r.writable).length;
+        const fail = results.length - rw - ro;
+        showToast(`SMB Check: ${rw} Read/Write • ${ro} Read-Only • ${fail} Offline`);
+    };
+
+    window.submitRipSmbMount = async function () {
+        if (!ipcRenderer) return;
+        const share = (document.getElementById('rip-smb-share')?.value || '').trim();
+        const rawName = (document.getElementById('rip-smb-name')?.value || '').trim().replace(/^\/mnt\//i, '').replace(/[^a-zA-Z0-9._-]/g, '');
+        const username = (document.getElementById('rip-smb-user')?.value || '').trim();
+        const password = (document.getElementById('rip-smb-pass')?.value || '');
+        const domain = (document.getElementById('rip-smb-domain')?.value || '').trim();
+        const persist = Boolean(document.getElementById('rip-smb-persist')?.checked);
+
+        if (!share || !rawName) {
+            showToast('Enter both an SMB share path and a mount folder name.');
+            return;
+        }
+        const mountPoint = `/mnt/${rawName}`;
+        const btn = document.getElementById('btn-rip-smb-submit');
+        if (btn) { btn.disabled = true; btn.textContent = 'Mounting...'; }
+        try {
+            const res = await ipcRenderer.invoke('smb-mount', { share, mountPoint, username, password, domain, persist });
+            if (res && res.ok) {
+                showToast(`Mounted ${share} at ${mountPoint}`);
+                document.getElementById('rip-smb-share').value = '';
+                document.getElementById('rip-smb-name').value = '';
+                document.getElementById('rip-smb-pass').value = '';
+                window.toggleRipSmbForm(false);
+                await loadRipSmbMounts();
+                await window.verifyRipSmbShare(mountPoint, true);
+            } else {
+                showToast((res && res.stderr) || 'Mount failed. Check credentials and sudoers.');
+            }
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Mount Share'; }
+        }
+    };
+
+    window.unmountRipSmbShare = async function (mountPoint, removeEntry) {
+        if (!ipcRenderer) return;
+        const res = await ipcRenderer.invoke('smb-unmount', { mountPoint, remove: Boolean(removeEntry) });
+        if (res && res.ok) {
+            showToast(removeEntry ? `Removed ${mountPoint}` : `Unmounted ${mountPoint}`);
+            loadRipSmbMounts();
+        } else {
+            showToast((res && res.stderr) || 'SMB action failed.');
         }
     };
 
