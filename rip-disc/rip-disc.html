@@ -249,7 +249,7 @@
             display: flex;
             align-items: flex-start;
             justify-content: center;
-            perspective: 950px;
+            perspective: 1150px;
             overflow: hidden;
         }
 
@@ -278,13 +278,13 @@
             opacity: 0.92;
         }
 
-        /* Dramatic low-angle 3D vinyl turntable spanning wide across the lower screen */
+        /* Massive edge-to-edge 3D vinyl/optical disc horizon while ripping */
         body.state-ripping .turntable-rig {
-            margin-top: calc(100vh - 340px);
-            width: min(860px, 88vw);
-            height: min(860px, 88vw);
-            transform: rotateX(76deg) translateZ(0);
-            opacity: 1;
+            margin-top: max(30vh, calc(100vh - 42vw));
+            width: 118vw;
+            height: 118vw;
+            transform: rotateX(77deg) translateZ(0);
+            opacity: 0.96;
         }
 
         body.state-done .turntable-rig {

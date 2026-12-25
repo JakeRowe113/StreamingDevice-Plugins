@@ -43,7 +43,7 @@
       "id": "rip-disc",
       "name": "Rowe Disc Ripper",
       "category": "Media & Utilities",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "author": "Rowe Network",
       "description": "Rip DVD and Blu-Ray discs straight to your Movies & TV library using MakeMKV and HandBrakeCLI, with live disc detection, auto episode numbering, duration filtering, and real-time progress.",
       "svgIcon": "disc",
