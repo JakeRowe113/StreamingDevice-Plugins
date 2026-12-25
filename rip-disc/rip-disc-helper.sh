@@ -41,6 +41,52 @@ install_handbrake() {
     echo "HandBrakeCLI ready."
 }
 
+eject_disc() {
+    local dev=""
+    for d in /dev/sr0 /dev/cdrom /dev/dvd; do
+        if [[ -e "${d}" ]]; then
+            dev="${d}"
+            break
+        fi
+    done
+    if [[ -z "${dev}" ]]; then
+        echo "No optical drive found." >&2
+        exit 1
+    fi
+    umount "${dev}" >/dev/null 2>&1 || true
+    eject -i off "${dev}" >/dev/null 2>&1 || true
+    eject "${dev}"
+    echo "Ejected ${dev}"
+}
+
+move_to_library() {
+    local src="${1:-}"
+    local dest_dir="${2:-}"
+    if [[ -z "${src}" || -z "${dest_dir}" ]]; then
+        echo "Usage: $0 move-to-library <src.mkv> <dest_dir>" >&2
+        exit 1
+    fi
+    if [[ ! -f "${src}" || "${src,,}" != *.mkv ]]; then
+        echo "Source must be an existing .mkv file: ${src}" >&2
+        exit 1
+    fi
+    if [[ "${dest_dir}" == *".."* ]] || [[ ! "${dest_dir}" =~ ^(/mnt/|/media/|/home/) ]]; then
+        echo "Destination directory must be under /mnt/, /media/, or /home/: ${dest_dir}" >&2
+        exit 1
+    fi
+    mkdir -p "${dest_dir}"
+    local base
+    base="$(basename "${src}")"
+    local dest="${dest_dir}/${base}"
+    if mv -f "${src}" "${dest}" 2>/dev/null; then
+        echo "Moved to ${dest}"
+    else
+        cp -f "${src}" "${dest}"
+        rm -f "${src}"
+        echo "Copied and moved to ${dest}"
+    fi
+}
+
 case "${ACTION}" in
     install-makemkv)
         install_makemkv
@@ -52,8 +98,14 @@ case "${ACTION}" in
         install_handbrake
         install_makemkv
         ;;
+    eject-disc)
+        eject_disc
+        ;;
+    move-to-library)
+        move_to_library "${2:-}" "${3:-}"
+        ;;
     *)
-        echo "Usage: $0 {install-makemkv|install-handbrake|install-all}" >&2
+        echo "Usage: $0 {install-makemkv|install-handbrake|install-all|eject-disc|move-to-library <src.mkv> <dest_dir>}" >&2
         exit 1
         ;;
 esac
