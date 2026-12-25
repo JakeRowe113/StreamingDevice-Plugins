@@ -1383,11 +1383,21 @@
                     <div class="s-row" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border); border-radius: 10px;">
                         <div>
                             <div style="font-size: 0.88rem; font-weight: 600;">4K UHD Encoding Mode</div>
-                            <div class="s-sub">10-bit H.265 HDR10 uses NVENC GPU when available; Remux skips re-encoding for lossless Dolby Vision + Atmos</div>
+                            <div class="s-sub">10-bit H.265 HDR10 uses GPU acceleration when available; Remux skips re-encoding for lossless Dolby Vision + Atmos</div>
                         </div>
                         <select id="cfg-uhd-mode" onchange="setUhdMode(this.value)" style="background: #14141a; color: #f4f4f5; border: 1px solid var(--border-strong); border-radius: 8px; padding: 7px 10px; font-size: 0.82rem; font-family: inherit;">
                             <option value="encode">4K HDR10 H.265 (10-bit)</option>
                             <option value="remux">Lossless 4K Remux (Fastest)</option>
+                        </select>
+                    </div>
+                    <div class="s-row" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border); border-radius: 10px;">
+                        <div>
+                            <div style="font-size: 0.88rem; font-weight: 600;">Hardware Acceleration</div>
+                            <div class="s-sub" id="rip-hw-accel-sub">Auto-detects NVIDIA NVENC, Intel Quick Sync, or AMD VA-API/VCE with automatic CPU fallback</div>
+                        </div>
+                        <select id="cfg-hw-accel" onchange="setHwAccel(this.value)" style="background: #14141a; color: #f4f4f5; border: 1px solid var(--border-strong); border-radius: 8px; padding: 7px 10px; font-size: 0.82rem; font-family: inherit;">
+                            <option value="auto">Auto (GPU if available)</option>
+                            <option value="cpu">CPU Software Only</option>
                         </select>
                     </div>
                 </div>

@@ -17,7 +17,8 @@
         tempAlt: '/mnt/data/Temp',
         useAltTemp: false,
         enable4k: false,
-        uhdMode: 'encode' // 'encode' | 'remux'
+        uhdMode: 'encode', // 'encode' | 'remux'
+        hwAccel: 'auto'    // 'auto' | 'cpu'
     };
 
     let cfg = loadConfig();
@@ -258,10 +259,12 @@
         const capBadges = document.getElementById('rip-drive-cap-badges');
         const enable4kBox = document.getElementById('cfg-enable-4k');
         const uhdModeSel = document.getElementById('cfg-uhd-mode');
+        const hwAccelSel = document.getElementById('cfg-hw-accel');
         const uhdDesc = document.getElementById('fmt-uhd-desc');
         if (modelSub) modelSub.textContent = driveCaps.model || 'No optical drive detected';
         if (enable4kBox) enable4kBox.checked = Boolean(cfg.enable4k);
         if (uhdModeSel) uhdModeSel.value = cfg.uhdMode === 'remux' ? 'remux' : 'encode';
+        if (hwAccelSel) hwAccelSel.value = cfg.hwAccel === 'cpu' ? 'cpu' : 'auto';
         if (uhdDesc) {
             uhdDesc.textContent = cfg.uhdMode === 'remux'
                 ? '2160p Lossless Remux • Untouched HDR / Atmos MKV'
@@ -291,6 +294,31 @@
             ? '4K UHD set to Lossless Remux (fastest, no re-encode)'
             : '4K UHD set to 10-bit H.265 HDR10 encoding');
     };
+
+    window.setHwAccel = function (mode) {
+        cfg.hwAccel = mode === 'cpu' ? 'cpu' : 'auto';
+        persistConfig();
+        refreshHwProfile();
+        showToast(cfg.hwAccel === 'cpu'
+            ? 'Encoding set to CPU Software Only (x264 / x265)'
+            : 'Hardware Acceleration set to Auto (GPU if available)');
+    };
+
+    async function refreshHwProfile() {
+        const subEl = document.getElementById('rip-hw-accel-sub');
+        if (!subEl || !ipcRenderer) return;
+        try {
+            const hw = await ipcRenderer.invoke('rip-disc-hw-info');
+            if (!hw) return;
+            if (cfg.hwAccel === 'cpu') {
+                subEl.textContent = `Forced CPU software encoding (x264 / x265_10bit)${hw.gpuName ? ` • Detected GPU: ${hw.gpuName}` : ''}`;
+            } else if (hw.hasGpu) {
+                subEl.textContent = `Detected: ${hw.gpuName || hw.label} (${hw.label}: ${hw.encHd} / ${hw.enc4k}) — auto-falls back to CPU if needed`;
+            } else {
+                subEl.textContent = `No hardware encoder detected (${hw.gpuName || 'CPU only'}) — using CPU x264 / x265_10bit`;
+            }
+        } catch (e) {}
+    }
 
     window.nextFromMovieYear = function () {
         const val = (document.getElementById('movie-year')?.value || '').trim();
@@ -1264,6 +1292,7 @@
                 year: (document.getElementById('movie-year')?.value || '').trim(),
                 format: movieFormat,
                 uhdMode: cfg.uhdMode === 'remux' ? 'remux' : 'encode',
+                hwAccel: cfg.hwAccel === 'cpu' ? 'cpu' : 'auto',
                 tempDir: getActiveTempDir(),
                 movieLib: cfg.movieLib
             };
@@ -1280,6 +1309,7 @@
                 startEp,
                 tvFilter,
                 uhdMode: cfg.uhdMode === 'remux' ? 'remux' : 'encode',
+                hwAccel: cfg.hwAccel === 'cpu' ? 'cpu' : 'auto',
                 tempDir: getActiveTempDir(),
                 tvLib: cfg.tvLib
             };
@@ -1298,6 +1328,7 @@
     loadMakeMkvKeyUi();
     detectTools();
     refreshDriveAndSpace();
+    refreshHwProfile();
     if (ipcRenderer) {
         ipcRenderer.on('rip-disc-state', (_e, st) => applyBackgroundRipState(st));
         ipcRenderer.invoke('rip-disc-get-state').then(applyBackgroundRipState).catch(() => {});
