@@ -1262,6 +1262,13 @@
                 <span class="dot"></span>
                 <span id="rip-disc-text">Checking drive...</span>
             </div>
+            <button class="icon-btn" id="rip-btn-bgm" title="Toggle Background Music" onclick="toggleRipBgmMute()" style="display: none;">
+                <svg id="rip-bgm-icon" viewBox="0 0 24 24">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                </svg>
+            </button>
             <button class="icon-btn" id="rip-btn-eject" title="Eject Disc" onclick="ejectOpticalDisc()">
                 <svg viewBox="0 0 24 24">
                     <polygon points="12 5 4 15 20 15"></polygon>
@@ -1577,6 +1584,16 @@
                             <option value="auto">Auto (GPU if available)</option>
                             <option value="cpu">CPU Software Only</option>
                         </select>
+                    </div>
+                    <div class="s-row" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border); border-radius: 10px; gap: 16px;">
+                        <div style="min-width: 0;">
+                            <div style="font-size: 0.88rem; font-weight: 600;">Menu Background Music</div>
+                            <div class="s-sub" id="rip-bgm-sub" style="word-break: break-all;">Empty — place ripdisc.mp3 in ~/.config/streaming-device/music/</div>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 10px; flex-shrink: 0;">
+                            <input type="range" id="cfg-bgm-volume" min="0" max="100" step="5" value="35" oninput="setRipBgmVolume(this.value)" style="width: 100px; accent-color: var(--success); cursor: pointer;">
+                            <span id="cfg-bgm-vol-label" style="font-size: 0.8rem; color: var(--soft); width: 34px; text-align: right;">35%</span>
+                        </div>
                     </div>
                 </div>
 

@@ -18,7 +18,9 @@
         useAltTemp: false,
         enable4k: false,
         uhdMode: 'encode', // 'encode' | 'remux'
-        hwAccel: 'auto'    // 'auto' | 'cpu'
+        hwAccel: 'auto',   // 'auto' | 'cpu'
+        bgmVolume: 0.35,
+        bgmMuted: false
     };
 
     let cfg = loadConfig();
@@ -1545,12 +1547,119 @@
         }
     };
 
+    // === BACKGROUND MUSIC (OPTIONAL, EMPTY BY DEFAULT) ===
+    const BGM_DIR = path.join(os.homedir(), '.config', 'streaming-device', 'music');
+    const BGM_CANDIDATES = ['ripdisc.mp3', 'ripdisc.ogg', 'ripdisc.wav', 'ripdisc.m4a', 'ripdisc.flac'];
+    let bgmAudio = null;
+    let bgmFilePath = '';
+    let bgmFadeTimer = null;
+
+    function findRipBgmFile() {
+        try {
+            fs.mkdirSync(BGM_DIR, { recursive: true });
+            const entries = fs.readdirSync(BGM_DIR);
+            for (const cand of BGM_CANDIDATES) {
+                const hit = entries.find(e => e.toLowerCase() === cand);
+                if (hit) return path.join(BGM_DIR, hit);
+            }
+        } catch (e) {}
+        return '';
+    }
+
+    function updateBgmUi() {
+        const btn = document.getElementById('rip-btn-bgm');
+        const icon = document.getElementById('rip-bgm-icon');
+        const sub = document.getElementById('rip-bgm-sub');
+        const slider = document.getElementById('cfg-bgm-volume');
+        const label = document.getElementById('cfg-bgm-vol-label');
+        const volPct = Math.round((Number.isFinite(cfg.bgmVolume) ? cfg.bgmVolume : 0.35) * 100);
+
+        if (slider) slider.value = String(volPct);
+        if (label) label.textContent = cfg.bgmMuted ? 'Muted' : `${volPct}%`;
+        if (btn) btn.style.display = bgmFilePath ? 'inline-flex' : 'none';
+        if (icon) {
+            icon.innerHTML = cfg.bgmMuted || volPct === 0
+                ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line>'
+                : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>';
+        }
+        if (sub) {
+            sub.textContent = bgmFilePath
+                ? `Playing: ${bgmFilePath}`
+                : `Empty — drop ripdisc.mp3 into ${BGM_DIR}`;
+        }
+    }
+
+    function fadeBgmTo(targetVol, durationMs = 1000) {
+        if (!bgmAudio) return;
+        clearInterval(bgmFadeTimer);
+        const startVol = bgmAudio.volume;
+        const steps = 20;
+        const stepMs = Math.max(15, Math.round(durationMs / steps));
+        let i = 0;
+        bgmFadeTimer = setInterval(() => {
+            i++;
+            const t = Math.min(1, i / steps);
+            if (bgmAudio) bgmAudio.volume = Math.max(0, Math.min(1, startVol + (targetVol - startVol) * t));
+            if (t >= 1) clearInterval(bgmFadeTimer);
+        }, stepMs);
+    }
+
+    function initRipBgm() {
+        bgmFilePath = findRipBgmFile();
+        updateBgmUi();
+        if (!bgmFilePath) return;
+
+        try {
+            bgmAudio = new Audio(`file://${encodeURI(bgmFilePath)}`);
+            bgmAudio.loop = true;
+            bgmAudio.volume = 0;
+            const target = cfg.bgmMuted ? 0 : (Number.isFinite(cfg.bgmVolume) ? cfg.bgmVolume : 0.35);
+            const p = bgmAudio.play();
+            if (p && typeof p.then === 'function') {
+                p.then(() => {
+                    if (target > 0) fadeBgmTo(target, 1200);
+                }).catch(() => {});
+            } else if (target > 0) {
+                fadeBgmTo(target, 1200);
+            }
+        } catch (e) {}
+    }
+
+    window.toggleRipBgmMute = function () {
+        cfg.bgmMuted = !cfg.bgmMuted;
+        persistConfig();
+        if (bgmAudio) {
+            fadeBgmTo(cfg.bgmMuted ? 0 : (Number.isFinite(cfg.bgmVolume) ? cfg.bgmVolume : 0.35), 250);
+        }
+        updateBgmUi();
+    };
+
+    window.setRipBgmVolume = function (val) {
+        const pct = Math.max(0, Math.min(100, parseInt(val, 10) || 0));
+        cfg.bgmVolume = pct / 100;
+        if (pct > 0 && cfg.bgmMuted) cfg.bgmMuted = false;
+        persistConfig();
+        if (bgmAudio) {
+            clearInterval(bgmFadeTimer);
+            bgmAudio.volume = cfg.bgmMuted ? 0 : cfg.bgmVolume;
+        }
+        updateBgmUi();
+    };
+
+    window.addEventListener('beforeunload', () => {
+        clearInterval(bgmFadeTimer);
+        if (bgmAudio) {
+            try { bgmAudio.pause(); bgmAudio.src = ''; } catch (e) {}
+        }
+    });
+
     // Init
     syncPathsForm();
     loadMakeMkvKeyUi();
     detectTools();
     refreshDriveAndSpace();
     refreshHwProfile();
+    initRipBgm();
     if (ipcRenderer) {
         ipcRenderer.on('rip-disc-state', (_e, st) => applyBackgroundRipState(st));
         ipcRenderer.invoke('rip-disc-get-state').then(applyBackgroundRipState).catch(() => {});
