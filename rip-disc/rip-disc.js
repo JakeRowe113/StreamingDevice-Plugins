@@ -335,7 +335,7 @@
 
     window.chooseMovieFormat = function (fmt) {
         movieFormat = fmt === 'u' ? 'u' : (fmt === 'd' ? 'd' : 'b');
-        openTrackSelection();
+        openTrackModeStep();
     };
 
     window.nextFromTvShow = function () {
@@ -373,7 +373,38 @@
 
     window.chooseTvFilter = function (flt) {
         tvFilter = ['1', '2', '3'].includes(flt) ? flt : '1';
-        openTrackSelection();
+        openTrackModeStep();
+    };
+
+    function openTrackModeStep() {
+        const eyebrow = document.getElementById('track-mode-eyebrow');
+        const allDesc = document.getElementById('track-mode-all-desc');
+        const selDesc = document.getElementById('track-mode-select-desc');
+        if (eyebrow) eyebrow.textContent = ripMode === 'movie' ? 'Movie • Track Selection' : 'TV Show • Track Selection';
+        if (allDesc) {
+            allDesc.textContent = ripMode === 'movie'
+                ? 'Default • Rip all tracks & automatically keep main feature'
+                : 'Default • Rip all tracks matching your duration filter';
+        }
+        if (selDesc) {
+            selDesc.textContent = ripMode === 'movie'
+                ? 'Scan disc first & choose the single title to rip'
+                : 'Scan disc first & check which episodes to rip';
+        }
+        window.goStep('step-track-mode');
+    }
+
+    window.chooseTrackMode = function (mode) {
+        if (mode === 'select') {
+            openTrackSelection();
+        } else {
+            selectedTitleIds = [];
+            window.goStep('step-confirm');
+        }
+    };
+
+    window.backFromTrackMode = function () {
+        window.goStep(ripMode === 'movie' ? 'step-movie-format' : 'step-tv-filter', 'back');
     };
 
     function getCurrentScanMinLength() {
@@ -540,11 +571,11 @@
     };
 
     window.backFromTrackSelection = function () {
-        window.goStep(ripMode === 'movie' ? 'step-movie-format' : 'step-tv-filter', 'back');
+        window.goStep('step-track-mode', 'back');
     };
 
     window.backFromConfirm = function () {
-        window.goStep('step-select-tracks', 'back');
+        window.goStep(selectedTitleIds.length > 0 ? 'step-select-tracks' : 'step-track-mode', 'back');
     };
 
     function renderConfirmSummary() {

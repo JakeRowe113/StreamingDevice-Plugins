@@ -43,7 +43,7 @@
       "id": "rip-disc",
       "name": "Rowe Disc Ripper",
       "category": "Media & Utilities",
-      "version": "2.6.0",
+      "version": "2.6.1",
       "author": "Rowe Network",
       "description": "Rip DVD, Blu-Ray, and 4K UHD (2160p HDR10 / Lossless Remux) discs straight to your Movies & TV library using MakeMKV and HandBrakeCLI, with live disc detection, auto episode numbering, duration filtering, and real-time progress.",
       "svgIcon": "disc",
