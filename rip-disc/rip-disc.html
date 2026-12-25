@@ -249,7 +249,7 @@
             display: flex;
             align-items: flex-start;
             justify-content: center;
-            perspective: 1150px;
+            perspective: 950px;
             overflow: hidden;
         }
 
@@ -278,13 +278,13 @@
             opacity: 0.92;
         }
 
-        /* Massive edge-to-edge 3D vinyl/optical disc horizon while ripping */
+        /* Dramatic low-angle 3D vinyl turntable spanning wide across the lower screen */
         body.state-ripping .turntable-rig {
-            margin-top: max(30vh, calc(100vh - 42vw));
-            width: 118vw;
-            height: 118vw;
-            transform: rotateX(77deg) translateZ(0);
-            opacity: 0.96;
+            margin-top: calc(100vh - 340px);
+            width: min(860px, 88vw);
+            height: min(860px, 88vw);
+            transform: rotateX(76deg) translateZ(0);
+            opacity: 1;
         }
 
         body.state-done .turntable-rig {
@@ -1208,7 +1208,13 @@
             <div class="step-inner">
                 <div class="step-eyebrow">Movie • Step 3 of 3</div>
                 <h1 class="step-prompt">Choose disc format</h1>
-                <div class="choice-grid">
+                <p class="step-sub" id="movie-format-hint" style="display: none;"></p>
+                <div class="choice-grid" id="movie-format-grid">
+                    <button class="choice-card" id="fmt-uhd" style="display: none;" onclick="chooseMovieFormat('u')">
+                        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="2.5"></circle></svg>
+                        <span class="choice-title">4K UHD</span>
+                        <span class="choice-desc">2160p • MKV with all subtitles</span>
+                    </button>
                     <button class="choice-card" id="fmt-bluray" onclick="chooseMovieFormat('b')">
                         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="2.5"></circle></svg>
                         <span class="choice-title">Blu-Ray</span>
@@ -1357,6 +1363,24 @@
 
         <div class="settings-scroll">
             <div class="settings-inner">
+                <!-- OPTICAL DRIVE CAPABILITIES -->
+                <div class="s-card">
+                    <div class="s-row">
+                        <div>
+                            <h3>Optical Drive Capabilities</h3>
+                            <div class="s-sub" id="rip-drive-model-sub">Detecting optical drive...</div>
+                        </div>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;" id="rip-drive-cap-badges"></div>
+                    </div>
+                    <div class="s-row" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border); border-radius: 10px;">
+                        <div>
+                            <div style="font-size: 0.88rem; font-weight: 600;">Enable 4K UHD (2160p) Option</div>
+                            <div class="s-sub">Show 4K UHD in the format picker (for LibreDrive-flashed or UHD-capable drives)</div>
+                        </div>
+                        <input type="checkbox" id="cfg-enable-4k" onchange="toggleEnable4kOption(this.checked)" style="width: 18px; height: 18px; cursor: pointer;">
+                    </div>
+                </div>
+
                 <!-- TOOLS & UPDATES -->
                 <div class="s-card">
                     <div class="s-row">

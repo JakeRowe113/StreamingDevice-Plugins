@@ -15,18 +15,20 @@
         tvLib: '/mnt/rowe/Movies and TV/TV Shows',
         tempMain: path.join(os.homedir(), 'tmp'),
         tempAlt: '/mnt/data/Temp',
-        useAltTemp: false
+        useAltTemp: false,
+        enable4k: false
     };
 
     let cfg = loadConfig();
     let currentStep = 'step-mode';
     let ripMode = 'movie'; // 'movie' | 'tv'
-    let movieFormat = 'b'; // 'b' = Blu-Ray 1080p, 'd' = DVD 480p
+    let movieFormat = 'b'; // 'u' = 4K UHD 2160p, 'b' = Blu-Ray 1080p, 'd' = DVD 480p
     let tvFilter = '1';    // '1' = 15-35m, '2' = 35-65m, '3' = all
     let activeJob = null;
     let discReady = false;
     let discDisplayLabel = 'No disc inserted';
     let discRawLabel = '';
+    let driveCaps = { model: '', dvd: true, bluray: true, uhdNative: false };
     let lastSuggestedDiscKey = '';
     let lastDiscMediaKey = '';
     let tools = { makemkv: null, handbrake: null, ffprobe: null };
@@ -208,16 +210,79 @@
         window.goStep('step-movie-year');
     };
 
+    function updateMovieFormatOptionsUi() {
+        const showUhd = Boolean(driveCaps.uhdNative || cfg.enable4k);
+        const showBd = Boolean(driveCaps.bluray || showUhd);
+        const showDvd = Boolean(driveCaps.dvd || (!showBd && !showUhd));
+
+        const uhdBtn = document.getElementById('fmt-uhd');
+        const bdBtn = document.getElementById('fmt-bluray');
+        const dvdBtn = document.getElementById('fmt-dvd');
+        const grid = document.getElementById('movie-format-grid');
+        const hint = document.getElementById('movie-format-hint');
+
+        if (uhdBtn) uhdBtn.style.display = showUhd ? 'flex' : 'none';
+        if (bdBtn) bdBtn.style.display = showBd ? 'flex' : 'none';
+        if (dvdBtn) dvdBtn.style.display = showDvd ? 'flex' : 'none';
+
+        const visibleCount = [showUhd, showBd, showDvd].filter(Boolean).length;
+        if (grid) {
+            grid.classList.toggle('cols-3', visibleCount >= 3);
+            grid.style.gridTemplateColumns = visibleCount === 1 ? 'minmax(0, 320px)' : '';
+            grid.style.justifyContent = visibleCount === 1 ? 'center' : '';
+        }
+
+        if (!showUhd && movieFormat === 'u') movieFormat = showBd ? 'b' : 'd';
+        if (!showBd && movieFormat === 'b') movieFormat = 'd';
+
+        if (uhdBtn) uhdBtn.classList.toggle('selected', movieFormat === 'u');
+        if (bdBtn) bdBtn.classList.toggle('selected', movieFormat === 'b');
+        if (dvdBtn) dvdBtn.classList.toggle('selected', movieFormat === 'd');
+
+        if (hint) {
+            if (driveCaps.model) {
+                const caps = [];
+                if (showUhd) caps.push('4K UHD');
+                if (showBd) caps.push('Blu-Ray');
+                if (showDvd) caps.push('DVD');
+                hint.textContent = `Drive: ${driveCaps.model} (${caps.join(' • ')})`;
+                hint.style.display = 'block';
+            } else {
+                hint.style.display = 'none';
+            }
+        }
+
+        // Update Settings drive capability display
+        const modelSub = document.getElementById('rip-drive-model-sub');
+        const capBadges = document.getElementById('rip-drive-cap-badges');
+        const enable4kBox = document.getElementById('cfg-enable-4k');
+        if (modelSub) modelSub.textContent = driveCaps.model || 'No optical drive detected';
+        if (enable4kBox) enable4kBox.checked = Boolean(cfg.enable4k);
+        if (capBadges) {
+            const list = [];
+            if (showDvd) list.push('DVD');
+            if (showBd) list.push('Blu-Ray');
+            if (showUhd) list.push(driveCaps.uhdNative ? '4K UHD' : '4K UHD (Enabled)');
+            capBadges.innerHTML = list.map(c => `<span class="dep-pill ready"><span class="dot"></span>${escapeHtml(c)}</span>`).join('');
+        }
+    }
+
+    window.toggleEnable4kOption = function (checked) {
+        cfg.enable4k = Boolean(checked);
+        persistConfig();
+        updateMovieFormatOptionsUi();
+        showToast(cfg.enable4k ? '4K UHD (2160p) option enabled' : '4K UHD option disabled');
+    };
+
     window.nextFromMovieYear = function () {
         const val = (document.getElementById('movie-year')?.value || '').trim();
         if (!val) { showToast('Enter the release year.'); return; }
-        document.getElementById('fmt-bluray')?.classList.toggle('selected', movieFormat === 'b');
-        document.getElementById('fmt-dvd')?.classList.toggle('selected', movieFormat === 'd');
+        updateMovieFormatOptionsUi();
         window.goStep('step-movie-format');
     };
 
     window.chooseMovieFormat = function (fmt) {
-        movieFormat = fmt === 'd' ? 'd' : 'b';
+        movieFormat = fmt === 'u' ? 'u' : (fmt === 'd' ? 'd' : 'b');
         window.goStep('step-confirm');
     };
 
@@ -273,12 +338,15 @@
         if (ripMode === 'movie') {
             const movie = (document.getElementById('movie-title')?.value || '').trim();
             const year = (document.getElementById('movie-year')?.value || '').trim();
-            const quality = movieFormat === 'b' ? '- 1080p' : '- 480p';
+            const quality = movieFormat === 'u' ? '- 2160p' : (movieFormat === 'b' ? '- 1080p' : '- 480p');
             const formatted = `${movie} ${year} ${quality}`.replace(/\s+/g, ' ').trim().toLowerCase().replace(/_/g, ' ');
             if (eyebrow) eyebrow.textContent = 'Ready to Rip • Movie';
             if (heading) heading.textContent = movie || 'Confirm Movie';
             rows.push(['Output', `${formatted}.mkv`]);
-            rows.push(['Format', movieFormat === 'b' ? 'Blu-Ray (1080p) • MKV + All Subtitles' : 'DVD (480p) • MKV + All Subtitles']);
+            const fmtLabel = movieFormat === 'u'
+                ? '4K UHD (2160p) • MKV + All Subtitles'
+                : (movieFormat === 'b' ? 'Blu-Ray (1080p) • MKV + All Subtitles' : 'DVD (480p) • MKV + All Subtitles');
+            rows.push(['Format', fmtLabel]);
             rows.push(['Library', path.join(cfg.movieLib, year)]);
         } else {
             const show = (document.getElementById('tv-show')?.value || '').trim();
@@ -420,6 +488,18 @@
             }
 
             const hasMedia = props.ID_CDROM_MEDIA === '1';
+            const modelClean = (props.ID_MODEL || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+            const supportsDvd = props.ID_CDROM_DVD === '1' || props.ID_CDROM_DVD_R === '1' || props.ID_CDROM_BD === '1';
+            const supportsBd = props.ID_CDROM_BD === '1' || props.ID_CDROM_BD_R === '1' || props.ID_CDROM_BD_RE === '1';
+            const uhdNative = supportsBd && /\b(UHD|WH16NS60|BH16NS60|BU40N|BP60NB10|BDR-S12|BDR-S13|BDR-212|BDR-XD07UHD|BDR-XD08)\b/i.test(modelClean);
+            driveCaps = {
+                model: modelClean,
+                dvd: supportsDvd,
+                bluray: supportsBd,
+                uhdNative
+            };
+            updateMovieFormatOptionsUi();
+
             let rawLabel = (props.ID_FS_LABEL || '').trim();
             if (hasMedia && !rawLabel) {
                 const lbRes = await runCmd('lsblk', ['-no', 'LABEL', dev], 2000);
