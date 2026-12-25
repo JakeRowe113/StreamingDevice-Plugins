@@ -77,18 +77,32 @@
     }
 
     // === WIZARD NAVIGATION ===
-    window.goStep = function (nextId) {
+    window.goStep = function (nextId, direction = 'forward') {
         const prevEl = document.getElementById(currentStep);
         const nextEl = document.getElementById(nextId);
         if (!nextEl) return;
+        const isBack = direction === 'back';
+
         if (prevEl && prevEl !== nextEl) {
-            prevEl.classList.remove('active');
-            prevEl.classList.add('exit-up');
-            setTimeout(() => prevEl.classList.remove('exit-up'), 380);
+            prevEl.classList.remove('active', 'exit-forward', 'exit-back', 'from-back');
+            prevEl.classList.add(isBack ? 'exit-back' : 'exit-forward');
+            setTimeout(() => prevEl.classList.remove('exit-forward', 'exit-back'), 560);
         }
+
         currentStep = nextId;
-        nextEl.classList.remove('exit-up');
-        requestAnimationFrame(() => nextEl.classList.add('active'));
+        nextEl.classList.remove('exit-forward', 'exit-back', 'active');
+        if (isBack) nextEl.classList.add('from-back');
+        else nextEl.classList.remove('from-back');
+        // Force reflow so directional start transform takes effect before animating to active
+        void nextEl.offsetWidth;
+        requestAnimationFrame(() => {
+            nextEl.classList.remove('from-back');
+            nextEl.classList.add('active');
+        });
+
+        // Update ambient backdrop mood
+        document.body.classList.toggle('state-ripping', nextId === 'step-ripping');
+        if (nextId !== 'step-done') document.body.classList.remove('state-done-ok');
 
         // Auto-focus input on text steps if using keyboard/mouse
         setTimeout(() => {
@@ -96,7 +110,7 @@
             if (inp && !document.body.classList.contains('gp-nav-active')) {
                 try { inp.focus(); } catch (e) {}
             }
-        }, 120);
+        }, 180);
 
         if (nextId === 'step-confirm') renderConfirmSummary();
     };
@@ -164,7 +178,7 @@
     };
 
     window.backFromConfirm = function () {
-        window.goStep(ripMode === 'movie' ? 'step-movie-format' : 'step-tv-filter');
+        window.goStep(ripMode === 'movie' ? 'step-movie-format' : 'step-tv-filter', 'back');
     };
 
     function renderConfirmSummary() {
@@ -382,16 +396,22 @@
         const titleEl = document.getElementById('rip-step-title');
         const pctEl = document.getElementById('rip-pct-label');
         const fill = document.getElementById('rip-progress-fill');
+        const ring = document.getElementById('rip-ring-fill');
         if (eyeEl && eyebrow) eyeEl.textContent = eyebrow;
         if (titleEl && title) titleEl.textContent = title;
         if (typeof pct === 'number' && Number.isFinite(pct)) {
             const clamped = Math.max(0, Math.min(100, pct));
             if (pctEl) pctEl.textContent = `${clamped.toFixed(1)}%`;
             if (fill) fill.style.width = `${clamped}%`;
+            if (ring) {
+                const circumference = 565.48;
+                ring.style.strokeDashoffset = String(circumference * (1 - clamped / 100));
+            }
         }
     }
 
     function showDoneScreen(isSuccess, title, subtitle) {
+        document.body.classList.toggle('state-done-ok', Boolean(isSuccess));
         const circle = document.getElementById('done-icon-circle');
         const eyebrow = document.getElementById('done-eyebrow');
         const titleEl = document.getElementById('done-title');
