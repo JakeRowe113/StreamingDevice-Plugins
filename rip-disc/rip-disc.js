@@ -809,7 +809,7 @@
     function fetchHttpsText(url, redirectsLeft = 4) {
         return new Promise((resolve, reject) => {
             const req = https.get(url, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) StreamingDevice-RipDisc/1.6' }
+                headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) StreamingDevice-RipDisc/2.0' }
             }, (res) => {
                 if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
                     res.resume();
