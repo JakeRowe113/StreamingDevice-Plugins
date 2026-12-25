@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Disc Player</title>
+    <script>
+        (function() {
+            const params = new URLSearchParams(window.location.search);
+            const appDir = params.get('appDir') || '';
+            window.__HOST_APP_DIR = appDir;
+            window.__HOST_HOME_URL = params.get('home') || (appDir ? `file://${encodeURI(appDir + '/index.html')}` : 'index.html');
+            if (appDir) {
+                const s = document.createElement('script');
+                s.src = `file://${encodeURI(appDir + '/storage.js')}`;
+                document.head.appendChild(s);
+            }
+            const savedScale = localStorage.getItem('system_display_scale');
+            if (savedScale) {
+                const factor = parseFloat(savedScale) / 100;
+                try {
+                    const { webFrame } = require('electron');
+                    webFrame.setZoomFactor(factor);
+                } catch (e) {
+                    document.documentElement.style.zoom = factor;
+                }
+            }
+        })();
+    </script>
+    <style>
+        :root {
+            --bg: #070709;
+            --surface: #111115;
+            --surface-hover: #191921;
+            --border: rgba(255, 255, 255, 0.08);
+            --border-strong: rgba(255, 255, 255, 0.18);
+            --text: #f4f4f5;
+            --muted: #71717a;
+            --soft: #a1a1aa;
+            --success: #4ade80;
+            --warn: #fbbf24;
+            --danger: #f87171;
+            --cyan: #38bdf8;
+        }
+
+        * { box-sizing: border-box; }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            -webkit-font-smoothing: antialiased;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        .ambient-bg {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            overflow: hidden;
+            pointer-events: none;
+        }
+
+        .ambient-orb {
+            position: absolute;
+            border-radius: 50%;
+            filter: blur(115px);
+            opacity: 0.3;
+        }
+
+        .orb-1 {
+            width: 560px;
+            height: 560px;
+            top: -170px;
+            left: 14%;
+            background: radial-gradient(circle, rgba(74, 222, 128, 0.48), transparent 70%);
+            animation: drift-1 15s ease-in-out infinite alternate;
+        }
+
+        .orb-2 {
+            width: 520px;
+            height: 520px;
+            bottom: -180px;
+            right: 12%;
+            background: radial-gradient(circle, rgba(56, 189, 248, 0.45), transparent 72%);
+            animation: drift-2 18s ease-in-out infinite alternate;
+        }
+
+        @keyframes drift-1 {
+            0% { transform: translate(0, 0) scale(1); }
+            100% { transform: translate(85px, 55px) scale(1.16); }
+        }
+
+        @keyframes drift-2 {
+            0% { transform: translate(0, 0) scale(1.05); }
+            100% { transform: translate(-90px, -60px) scale(1.2); }
+        }
+
+        /* Top Bar */
+        .topbar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 74px;
+            padding: 0 32px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            z-index: 50;
+        }
+
+        .topbar-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .icon-btn {
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            background: rgba(17, 17, 21, 0.85);
+            backdrop-filter: blur(14px);
+            border: 1px solid var(--border);
+            color: var(--soft);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            text-decoration: none;
+            cursor: pointer;
+            transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+        }
+
+        .icon-btn:hover:not(:disabled), .icon-btn:focus:not(:disabled) {
+            background: var(--surface-hover);
+            border-color: var(--border-strong);
+            color: #ffffff;
+            outline: none;
+        }
+
+        .icon-btn:active:not(:disabled) { transform: scale(0.94); }
+        .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+        .icon-btn svg {
+            width: 18px;
+            height: 18px;
+            stroke: currentColor;
+            fill: none;
+            stroke-width: 1.85;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .brand-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 9px;
+            padding: 7px 14px 7px 10px;
+            border-radius: 12px;
+            background: rgba(17, 17, 21, 0.72);
+            border: 1px solid var(--border);
+            font-size: 0.9rem;
+            font-weight: 650;
+        }
+
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 7px 14px;
+            border-radius: 999px;
+            background: rgba(17, 17, 21, 0.85);
+            border: 1px solid var(--border);
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--soft);
+        }
+
+        .pill.ready {
+            color: var(--success);
+            border-color: rgba(74, 222, 128, 0.34);
+            background: rgba(74, 222, 128, 0.08);
+        }
+
+        .pill.warn {
+            color: var(--warn);
+            border-color: rgba(251, 191, 36, 0.28);
+            background: rgba(251, 191, 36, 0.07);
+        }
+
+        .pill.error {
+            color: var(--danger);
+            border-color: rgba(248, 113, 113, 0.28);
+            background: rgba(248, 113, 113, 0.08);
+        }
+
+        .dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: currentColor;
+        }
+
+        /* Main Hero Stage */
+        .stage {
+            position: relative;
+            z-index: 10;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 84px 36px 48px;
+            text-align: center;
+            gap: 22px;
+        }
+
+        .disc-hero {
+            position: relative;
+            width: 132px;
+            height: 132px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.14), rgba(17, 17, 21, 0.95) 68%);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), 0 0 36px rgba(74, 222, 128, 0.14);
+            animation: float-hero 4.2s ease-in-out infinite;
+        }
+
+        .disc-hero.has-disc {
+            border-color: rgba(74, 222, 128, 0.42);
+            box-shadow: 0 22px 54px rgba(0, 0, 0, 0.7), 0 0 44px rgba(74, 222, 128, 0.22);
+        }
+
+        @keyframes float-hero {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-6px); }
+        }
+
+        .eyebrow {
+            font-size: 0.76rem;
+            font-weight: 700;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--muted);
+        }
+
+        .title {
+            margin: -8px 0 0;
+            font-size: clamp(1.9rem, 3.8vw, 2.7rem);
+            font-weight: 750;
+            letter-spacing: -0.03em;
+            color: #ffffff;
+            max-width: 720px;
+        }
+
+        .sub {
+            margin: -10px 0 0;
+            font-size: 0.94rem;
+            color: var(--soft);
+            max-width: 540px;
+            line-height: 1.5;
+        }
+
+        .actions {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-top: 6px;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid var(--border);
+            color: #e4e4e7;
+            border-radius: 12px;
+            padding: 13px 24px;
+            font-size: 0.94rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+        }
+
+        .btn:hover:not(:disabled), .btn:focus:not(:disabled) {
+            background: rgba(255, 255, 255, 0.12);
+            border-color: var(--border-strong);
+            color: #ffffff;
+            transform: translateY(-2px);
+            outline: none;
+        }
+
+        .btn:active:not(:disabled) { transform: scale(0.97); }
+        .btn:disabled { opacity: 0.38; cursor: not-allowed; }
+
+        .btn.primary {
+            background: #ffffff;
+            border-color: #ffffff;
+            color: #09090b;
+            padding: 13px 30px;
+        }
+
+        .btn.primary:hover:not(:disabled), .btn.primary:focus:not(:disabled) {
+            background: #e4e4e7;
+            border-color: #e4e4e7;
+            color: #09090b;
+        }
+
+        .controls-hint {
+            margin-top: 14px;
+            padding: 10px 18px;
+            border-radius: 999px;
+            background: rgba(17, 17, 21, 0.72);
+            border: 1px solid var(--border);
+            font-size: 0.78rem;
+            color: var(--muted);
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .controls-hint b { color: var(--soft); font-weight: 600; }
+
+        /* Settings Overlay */
+        .settings-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 80;
+            background: rgba(7, 7, 9, 0.96);
+            backdrop-filter: blur(22px);
+            display: flex;
+            flex-direction: column;
+            opacity: 0;
+            transform: translateY(18px);
+            pointer-events: none;
+            transition: opacity 0.24s ease, transform 0.26s ease;
+        }
+
+        .settings-overlay.open {
+            opacity: 1;
+            transform: translateY(0);
+            pointer-events: auto;
+        }
+
+        .settings-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 20px 36px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .settings-header h2 { margin: 0; font-size: 1.2rem; font-weight: 650; }
+
+        .settings-scroll {
+            flex: 1;
+            overflow-y: auto;
+            padding: 28px 36px 56px;
+        }
+
+        .settings-inner {
+            max-width: 720px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .s-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 20px 22px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .s-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .s-card h3 { margin: 0; font-size: 0.98rem; font-weight: 650; }
+        .s-sub { font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
+
+        .log-box {
+            margin: 0;
+            padding: 12px 14px;
+            background: #08080b;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            color: var(--soft);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.76rem;
+            line-height: 1.5;
+            max-height: 200px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        .toast {
+            position: fixed;
+            bottom: 26px;
+            left: 50%;
+            transform: translate(-50%, 14px);
+            background: #18181f;
+            border: 1px solid var(--border-strong);
+            border-radius: 12px;
+            padding: 11px 18px;
+            font-size: 0.86rem;
+            color: #ffffff;
+            box-shadow: 0 18px 44px rgba(0, 0, 0, 0.75);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+            z-index: 120;
+        }
+
+        .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    </style>
+</head>
+<body>
+    <div class="ambient-bg">
+        <div class="ambient-orb orb-1"></div>
+        <div class="ambient-orb orb-2"></div>
+    </div>
+
+    <header class="topbar">
+        <div class="topbar-group">
+            <a id="dp-home-link" class="icon-btn" title="Home">
+                <svg viewBox="0 0 24 24">
+                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                </svg>
+            </a>
+            <div class="brand-chip">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polygon points="10 8 16.5 12 10 16 10 8" fill="#4ade80" stroke="none"></polygon>
+                </svg>
+                <span>Disc Player</span>
+            </div>
+        </div>
+
+        <div class="topbar-group">
+            <div class="pill" id="dp-type-pill" style="display: none;"></div>
+            <button class="icon-btn" id="dp-btn-eject" title="Eject Disc" onclick="ejectOpticalDisc()">
+                <svg viewBox="0 0 24 24">
+                    <polygon points="12 5 4 15 20 15"></polygon>
+                    <line x1="4" y1="19" x2="20" y2="19"></line>
+                </svg>
+            </button>
+            <button class="icon-btn" title="Settings" onclick="openDpSettings()">
+                <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                </svg>
+            </button>
+        </div>
+    </header>
+
+    <main class="stage">
+        <div class="disc-hero" id="dp-disc-hero">
+            <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polygon points="10 8 16.5 12 10 16 10 8" fill="#4ade80" stroke="none"></polygon>
+            </svg>
+        </div>
+        <div class="eyebrow" id="dp-eyebrow">Checking Optical Drive</div>
+        <h1 class="title" id="dp-title">Insert a Disc</h1>
+        <p class="sub" id="dp-sub">Supports DVD, Blu-Ray, and Audio CD playback fullscreen via VLC.</p>
+
+        <div class="actions">
+            <button class="btn primary" id="dp-btn-play" disabled onclick="playInsertedDisc(true)">Insert a Disc to Play</button>
+            <button class="btn" id="dp-btn-play-direct" style="display: none;" onclick="playInsertedDisc(false)">Skip Menus (Main Feature)</button>
+        </div>
+
+        <div class="controls-hint">
+            <span><b>Space</b> Play/Pause</span>
+            <span><b>Arrows + Enter</b> Disc Menus</span>
+            <span><b>V</b> Subtitles</span>
+            <span><b>B</b> Audio Track</span>
+            <span><b>Left Edge Flyout / Home</b> Exit</span>
+        </div>
+    </main>
+
+    <!-- SETTINGS OVERLAY -->
+    <div class="settings-overlay" id="dp-settings-overlay">
+        <div class="settings-header">
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <button class="btn" style="padding: 8px 14px;" onclick="closeDpSettings()">← Back</button>
+                <h2>Disc Player Settings</h2>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;" id="dp-lib-badges"></div>
+        </div>
+        <div class="settings-scroll">
+            <div class="settings-inner">
+                <div class="s-card">
+                    <div class="s-row">
+                        <div>
+                            <h3>Player &amp; Disc Libraries</h3>
+                            <div class="s-sub" id="dp-deps-summary">Checking VLC, libdvdcss2 (encrypted DVDs), libbluray, and libaacs...</div>
+                        </div>
+                        <button class="btn primary" id="dp-btn-install" style="padding: 8px 16px; font-size: 0.84rem;" onclick="installDiscPlayerDeps()">Install / Update All</button>
+                    </div>
+                    <pre class="log-box" id="dp-install-log" style="display: none;"></pre>
+                </div>
+
+                <div class="s-card">
+                    <h3>Optical Drive</h3>
+                    <div class="s-sub" id="dp-drive-info">Detecting drive...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="dp-toast"></div>
+
+    <script>
+        document.getElementById('dp-home-link').href = window.__HOST_HOME_URL;
+        if (window.__HOST_APP_DIR) {
+            const c = document.createElement('script');
+            c.src = `file://${encodeURI(window.__HOST_APP_DIR + '/controller.js')}`;
+            document.body.appendChild(c);
+        }
+    </script>
+    <script src="disc-player.js"></script>
+</body>
+</html>

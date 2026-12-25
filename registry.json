@@ -51,6 +51,19 @@
       "capabilities": ["disc-ripper"],
       "tags": ["MakeMKV", "HandBrake", "DVD", "Blu-Ray", "Media Library"],
       "type": "page"
+    },
+    {
+      "id": "disc-player",
+      "name": "Disc Player",
+      "category": "Media & Utilities",
+      "version": "1.0.0",
+      "author": "Rowe Network",
+      "description": "Play DVD, Blu-Ray, and Audio CD discs fullscreen with interactive disc menus or direct main-feature playback, powered by VLC with one-click codec & DVD decryption setup.",
+      "svgIcon": "disc-play",
+      "brand": "#4ade80",
+      "capabilities": ["disc-player"],
+      "tags": ["DVD", "Blu-Ray", "Audio CD", "VLC", "Fullscreen"],
+      "type": "page"
     }
   ]
 }
