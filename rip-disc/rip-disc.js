@@ -793,9 +793,30 @@
 
     window.discardPendingTransfer = async function () {
         if (!ipcRenderer) return;
-        const res = await ipcRenderer.invoke('rip-disc-discard-pending', { cleanTemp: false });
+        const clean = window.confirm('Also delete the temporary .mkv files to free up disk space?');
+        const res = await ipcRenderer.invoke('rip-disc-discard-pending', { cleanTemp: clean });
         if (res && res.state) applyBackgroundRipState(res.state);
-        showToast('Pending transfer dismissed (temp files kept)');
+        refreshDriveAndSpace();
+        showToast(clean ? 'Pending transfer discarded & temp files cleaned' : 'Pending transfer dismissed (temp files kept)');
+    };
+
+    window.cleanFailedRipTempFiles = async function () {
+        if (!ipcRenderer) return;
+        const btn = document.getElementById('btn-clean-temp-done');
+        if (btn) { btn.disabled = true; btn.textContent = 'Cleaning...'; }
+        try {
+            const res = await ipcRenderer.invoke('rip-disc-clean-temp');
+            if (res && res.state) applyBackgroundRipState(res.state);
+            refreshDriveAndSpace();
+            if (res && res.ok) {
+                const gb = ((res.freedBytes || 0) / 1e9).toFixed(2);
+                showToast(`Cleaned ${res.removed || 0} temp file(s) (${gb} GB freed)`);
+            } else {
+                showToast((res && res.message) || 'Could not clean temp files.');
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     };
 
     function renderPendingTransferBanner(pending) {
@@ -1144,6 +1165,17 @@
         activeJob = st.active ? { background: true } : null;
         setBusy(Boolean(st.active));
         renderPendingTransferBanner(st.pendingTransfer);
+
+        const cleanBtn = document.getElementById('btn-clean-temp-done');
+        if (cleanBtn) {
+            const hasTemp = !st.active && !st.success && Number(st.tempFileCount || 0) > 0;
+            cleanBtn.style.display = hasTemp ? '' : 'none';
+            if (hasTemp) {
+                const bytes = Number(st.tempSizeBytes || 0);
+                const sizeLabel = bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+                cleanBtn.textContent = `Clean Up Temp Files (${sizeLabel})`;
+            }
+        }
 
         if (Array.isArray(st.logs)) {
             logLines = st.logs.slice();
