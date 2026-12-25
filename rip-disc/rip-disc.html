@@ -255,35 +255,35 @@
 
         .turntable-rig {
             position: relative;
-            margin-top: 96px;
-            width: 112px;
-            height: 112px;
+            margin-top: max(86px, calc(50vh - 245px));
+            width: 108px;
+            height: 108px;
             display: flex;
             align-items: center;
             justify-content: center;
             transform-style: preserve-3d;
             transition:
-                margin-top 0.95s cubic-bezier(0.22, 1, 0.36, 1),
-                width 0.95s cubic-bezier(0.22, 1, 0.36, 1),
-                height 0.95s cubic-bezier(0.22, 1, 0.36, 1),
-                transform 1.05s cubic-bezier(0.22, 1, 0.36, 1),
-                opacity 0.55s ease;
+                margin-top 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+                width 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+                height 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+                transform 1.0s cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 0.5s ease;
         }
 
-        /* Subtle smaller resting position on inner prompt steps */
+        /* Subtle smaller resting position tightly above inner prompt steps */
         body.step-inner-prompt .turntable-rig {
-            margin-top: 86px;
-            width: 78px;
-            height: 78px;
+            margin-top: max(82px, calc(50vh - 210px));
+            width: 72px;
+            height: 72px;
             opacity: 0.92;
         }
 
-        /* Dramatic low-angle 3D vinyl turntable at the bottom edge while ripping */
+        /* Dramatic low-angle 3D vinyl turntable anchored cleanly below the ripping controls */
         body.state-ripping .turntable-rig {
-            margin-top: calc(100vh - 300px);
-            width: 580px;
-            height: 580px;
-            transform: rotateX(73deg) translateZ(0);
+            margin-top: calc(100vh - 250px);
+            width: min(560px, 68vw);
+            height: min(560px, 68vw);
+            transform: rotateX(75deg) translateZ(0);
             opacity: 1;
         }
 
@@ -464,7 +464,7 @@
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            padding: 175px 36px 48px;
+            padding: 132px 36px 40px;
             opacity: 0;
             transform: translate3d(0, 18px, 0) scale(0.985);
             pointer-events: none;
@@ -472,13 +472,21 @@
                         transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
         }
 
+        .step-screen#step-mode {
+            padding-top: 158px;
+        }
+
         .step-screen#step-ripping {
             justify-content: flex-start;
-            padding-top: 96px;
+            padding-top: max(84px, 10vh);
+        }
+
+        .step-screen#step-ripping .step-inner {
+            gap: 16px;
         }
 
         .step-screen#step-done {
-            padding-top: 84px;
+            padding-top: 80px;
         }
 
         .step-screen.from-back {
