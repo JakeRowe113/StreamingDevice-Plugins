@@ -70,7 +70,7 @@
                 { label: 'MakeMKV', ok: Boolean(makemkv) },
                 { label: 'HandBrakeCLI', ok: Boolean(handbrake) },
                 { label: 'ffprobe', ok: Boolean(ffprobe) }
-            ].map(t => `<span class="badge ${t.ok ? 'ready' : 'error'}"><span class="dot"></span>${t.label}</span>`).join('');
+            ].map(t => `<span class="dep-pill ${t.ok ? 'ready' : 'error'}"><span class="dot"></span>${t.label}</span>`).join('');
         }
     }
 
@@ -185,6 +185,8 @@
         });
         const cancelBtn = document.getElementById('btn-cancel-rip');
         if (cancelBtn) cancelBtn.style.display = busy ? '' : 'none';
+        const discArt = document.getElementById('rip-disc-art');
+        if (discArt) discArt.classList.toggle('is-ripping', Boolean(busy));
     }
 
     function spawnTracked(bin, args, onLine) {
@@ -290,6 +292,9 @@
 
     // --- UI Actions ---
     window.switchRipTab = function (tab) {
+        const titles = { movie: 'Movie', tv: 'TV Show', paths: 'Paths & Tools' };
+        const heading = document.getElementById('rip-view-heading');
+        if (heading) heading.textContent = titles[tab] || 'RipDisc';
         ['movie', 'tv', 'paths'].forEach(t => {
             const btn = document.getElementById(`tab-${t}`);
             const panel = document.getElementById(`panel-${t}`);
