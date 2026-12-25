@@ -100,8 +100,11 @@
             nextEl.classList.add('active');
         });
 
-        // Update ambient backdrop mood
+        // Update persistent disc & ambient backdrop state
+        const isInnerPrompt = nextId !== 'step-mode' && nextId !== 'step-ripping' && nextId !== 'step-done';
+        document.body.classList.toggle('step-inner-prompt', isInnerPrompt);
         document.body.classList.toggle('state-ripping', nextId === 'step-ripping');
+        document.body.classList.toggle('state-done', nextId === 'step-done');
         if (nextId !== 'step-done') document.body.classList.remove('state-done-ok');
 
         // Auto-focus input on text steps if using keyboard/mouse
@@ -404,7 +407,7 @@
             if (pctEl) pctEl.textContent = `${clamped.toFixed(1)}%`;
             if (fill) fill.style.width = `${clamped}%`;
             if (ring) {
-                const circumference = 565.48;
+                const circumference = 603.18;
                 ring.style.strokeDashoffset = String(circumference * (1 - clamped / 100));
             }
         }

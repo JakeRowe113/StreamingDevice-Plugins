@@ -240,6 +240,213 @@
             flex-shrink: 0;
         }
 
+        /* === PERSISTENT HERO DISC -> 3D SPINNING VINYL/DISC TURNTABLE === */
+        .persistent-disc-layer {
+            position: fixed;
+            inset: 0;
+            z-index: 5;
+            pointer-events: none;
+            display: flex;
+            align-items: flex-start;
+            justify-content: center;
+            perspective: 950px;
+            overflow: hidden;
+        }
+
+        .turntable-rig {
+            position: relative;
+            margin-top: 96px;
+            width: 112px;
+            height: 112px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transform-style: preserve-3d;
+            transition:
+                margin-top 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+                width 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+                height 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+                transform 1.05s cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 0.55s ease;
+        }
+
+        /* Subtle smaller resting position on inner prompt steps */
+        body.step-inner-prompt .turntable-rig {
+            margin-top: 86px;
+            width: 78px;
+            height: 78px;
+            opacity: 0.92;
+        }
+
+        /* Dramatic low-angle 3D vinyl turntable at the bottom edge while ripping */
+        body.state-ripping .turntable-rig {
+            margin-top: calc(100vh - 300px);
+            width: 580px;
+            height: 580px;
+            transform: rotateX(73deg) translateZ(0);
+            opacity: 1;
+        }
+
+        body.state-done .turntable-rig {
+            opacity: 0;
+            transform: scale(0.7);
+        }
+
+        /* Table shadow under the 3D platter */
+        .turntable-shadow {
+            position: absolute;
+            inset: 6%;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(0, 0, 0, 0.92) 45%, rgba(56, 189, 248, 0.22) 72%, transparent 82%);
+            transform: translateZ(-26px) scale(1.06);
+            opacity: 0;
+            transition: opacity 0.85s ease;
+        }
+
+        body.state-ripping .turntable-shadow {
+            opacity: 1;
+        }
+
+        /* 3D disc edge rim thickness */
+        .turntable-edge {
+            position: absolute;
+            inset: 2%;
+            border-radius: 50%;
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(56, 189, 248, 0.35) 50%, rgba(12, 12, 16, 0.95));
+            transform: translateZ(-12px);
+            opacity: 0;
+            box-shadow: 0 18px 40px rgba(0, 0, 0, 0.9), 0 0 42px rgba(56, 189, 248, 0.28);
+            transition: opacity 0.75s ease;
+        }
+
+        body.state-ripping .turntable-edge {
+            opacity: 1;
+        }
+
+        /* Spinning vinyl/optical platter */
+        .turntable-platter {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transform-style: preserve-3d;
+            animation: float-disc-gentle 4.2s ease-in-out infinite;
+        }
+
+        body.state-ripping .turntable-platter {
+            animation: spin-disc 2.8s linear infinite;
+        }
+
+        .turntable-platter img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            border-radius: 50%;
+            filter: drop-shadow(0 12px 28px rgba(238, 165, 9, 0.22));
+            transition: filter 0.8s ease;
+        }
+
+        body.state-ripping .turntable-platter img {
+            filter: drop-shadow(0 0 36px rgba(56, 189, 248, 0.35)) contrast(1.06);
+        }
+
+        /* Concentric vinyl/optical groove rings visible in 3D ripping mode */
+        .turntable-grooves {
+            position: absolute;
+            inset: 4%;
+            border-radius: 50%;
+            background: repeating-radial-gradient(
+                circle at center,
+                rgba(255, 255, 255, 0.0) 0px,
+                rgba(255, 255, 255, 0.0) 5px,
+                rgba(255, 255, 255, 0.06) 6px,
+                rgba(0, 0, 0, 0.14) 7px
+            );
+            opacity: 0;
+            transition: opacity 0.85s ease;
+            pointer-events: none;
+        }
+
+        body.state-ripping .turntable-grooves {
+            opacity: 0.9;
+        }
+
+        /* Static specular light sheen & optical laser read line across the tilted platter */
+        .turntable-sheen {
+            position: absolute;
+            inset: 3%;
+            border-radius: 50%;
+            background: conic-gradient(
+                from 210deg,
+                transparent 0deg,
+                rgba(255, 255, 255, 0.16) 28deg,
+                rgba(56, 189, 248, 0.24) 44deg,
+                transparent 72deg,
+                transparent 185deg,
+                rgba(238, 165, 9, 0.14) 215deg,
+                transparent 250deg
+            );
+            transform: translateZ(3px);
+            opacity: 0;
+            transition: opacity 0.85s ease;
+            pointer-events: none;
+        }
+
+        body.state-ripping .turntable-sheen {
+            opacity: 1;
+        }
+
+        .turntable-ring-svg {
+            position: absolute;
+            inset: -14px;
+            width: calc(100% + 28px);
+            height: calc(100% + 28px);
+            transform: rotate(-90deg) translateZ(6px);
+            opacity: 0;
+            transition: opacity 0.7s ease;
+        }
+
+        body.state-ripping .turntable-ring-svg {
+            opacity: 1;
+        }
+
+        .turntable-ring-bg {
+            fill: none;
+            stroke: rgba(255, 255, 255, 0.09);
+            stroke-width: 3;
+        }
+
+        .turntable-ring-fill {
+            fill: none;
+            stroke: url(#ripRingGrad);
+            stroke-width: 5;
+            stroke-linecap: round;
+            stroke-dasharray: 603.18;
+            stroke-dashoffset: 603.18;
+            transition: stroke-dashoffset 0.3s ease;
+            filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.85));
+        }
+
+        .turntable-pulse {
+            position: absolute;
+            inset: -8px;
+            border-radius: 50%;
+            border: 2px solid rgba(56, 189, 248, 0.5);
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        body.state-ripping .turntable-pulse {
+            animation: radar-pulse 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+        }
+
+        body.state-ripping .turntable-pulse.delay {
+            animation-delay: 1.3s;
+        }
+
         /* === FULL-PAGE ANIMATED WIZARD STAGE === */
         .wizard-viewport {
             position: relative;
@@ -257,45 +464,48 @@
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            padding: 90px 36px 56px;
+            padding: 175px 36px 48px;
             opacity: 0;
-            filter: blur(10px);
-            transform: translate3d(70px, 24px, -40px) scale(0.95);
+            transform: translate3d(0, 18px, 0) scale(0.985);
             pointer-events: none;
-            transition: opacity 0.48s cubic-bezier(0.16, 1, 0.3, 1),
-                        transform 0.56s cubic-bezier(0.16, 1, 0.3, 1),
-                        filter 0.48s cubic-bezier(0.16, 1, 0.3, 1);
+            transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                        transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .step-screen#step-ripping {
+            justify-content: flex-start;
+            padding-top: 96px;
+        }
+
+        .step-screen#step-done {
+            padding-top: 84px;
         }
 
         .step-screen.from-back {
-            transform: translate3d(-70px, -16px, -40px) scale(0.95);
+            transform: translate3d(0, -18px, 0) scale(0.985);
         }
 
         .step-screen.active {
             opacity: 1;
-            filter: blur(0px);
             transform: translate3d(0, 0, 0) scale(1);
             pointer-events: auto;
         }
 
         .step-screen.exit-forward {
             opacity: 0;
-            filter: blur(10px);
-            transform: translate3d(-80px, -24px, -50px) scale(0.93);
+            transform: translate3d(0, -18px, 0) scale(0.985);
         }
 
         .step-screen.exit-back {
             opacity: 0;
-            filter: blur(10px);
-            transform: translate3d(80px, 24px, -50px) scale(0.93);
+            transform: translate3d(0, 18px, 0) scale(0.985);
         }
 
-        /* Staggered child cascade on enter */
+        /* Light staggered reveal */
         .step-screen .step-inner > * {
             opacity: 0;
-            transform: translateY(22px);
-            transition: opacity 0.46s cubic-bezier(0.16, 1, 0.3, 1),
-                        transform 0.52s cubic-bezier(0.16, 1, 0.3, 1);
+            transform: translateY(10px);
+            transition: opacity 0.28s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
         }
 
         .step-screen.active .step-inner > * {
@@ -303,12 +513,11 @@
             transform: translateY(0);
         }
 
-        .step-screen.active .step-inner > *:nth-child(1) { transition-delay: 0.04s; }
-        .step-screen.active .step-inner > *:nth-child(2) { transition-delay: 0.10s; }
-        .step-screen.active .step-inner > *:nth-child(3) { transition-delay: 0.16s; }
-        .step-screen.active .step-inner > *:nth-child(4) { transition-delay: 0.22s; }
-        .step-screen.active .step-inner > *:nth-child(5) { transition-delay: 0.28s; }
-        .step-screen.active .step-inner > *:nth-child(6) { transition-delay: 0.34s; }
+        .step-screen.active .step-inner > *:nth-child(1) { transition-delay: 0.02s; }
+        .step-screen.active .step-inner > *:nth-child(2) { transition-delay: 0.05s; }
+        .step-screen.active .step-inner > *:nth-child(3) { transition-delay: 0.09s; }
+        .step-screen.active .step-inner > *:nth-child(4) { transition-delay: 0.13s; }
+        .step-screen.active .step-inner > *:nth-child(5) { transition-delay: 0.17s; }
 
         .step-inner {
             width: 100%;
@@ -317,7 +526,7 @@
             flex-direction: column;
             align-items: center;
             text-align: center;
-            gap: 24px;
+            gap: 22px;
         }
 
         .step-eyebrow {
@@ -330,7 +539,7 @@
 
         .step-prompt {
             margin: 0;
-            font-size: clamp(1.85rem, 3.8vw, 2.65rem);
+            font-size: clamp(1.85rem, 3.8vw, 2.55rem);
             font-weight: 750;
             letter-spacing: -0.03em;
             line-height: 1.14;
@@ -339,135 +548,25 @@
 
         .step-sub {
             margin: -10px 0 0;
-            font-size: 0.95rem;
+            font-size: 0.94rem;
             color: var(--soft);
             line-height: 1.5;
             max-width: 520px;
         }
 
-        /* Hero Disc Stage (Landing & Ripping) */
-        .disc-stage {
-            position: relative;
-            width: 146px;
-            height: 146px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-
-        .disc-stage.ripping {
-            width: 196px;
-            height: 196px;
-        }
-
-        .disc-halo {
-            position: absolute;
-            inset: 10px;
-            border-radius: 50%;
-            background: radial-gradient(circle, rgba(238, 165, 9, 0.22), rgba(56, 189, 248, 0.08) 55%, transparent 72%);
-            animation: halo-breathe 3.6s ease-in-out infinite;
-        }
-
-        .disc-stage.ripping .disc-halo {
-            inset: 6px;
-            background: radial-gradient(circle, rgba(56, 189, 248, 0.34), rgba(74, 222, 128, 0.14) 55%, transparent 72%);
-            animation: halo-breathe 2.2s ease-in-out infinite;
-        }
-
-        .disc-orbit {
-            position: absolute;
-            inset: 2px;
-            border-radius: 50%;
-            border: 1.5px dashed rgba(56, 189, 248, 0.35);
-            animation: spin-disc 14s linear infinite;
-        }
-
-        .disc-orbit-rev {
-            position: absolute;
-            inset: 14px;
-            border-radius: 50%;
-            border: 1px dashed rgba(255, 255, 255, 0.16);
-            animation: spin-disc-rev 9s linear infinite;
-        }
-
-        .disc-pulse-wave {
-            position: absolute;
-            inset: 24px;
-            border-radius: 50%;
-            border: 1.5px solid rgba(56, 189, 248, 0.55);
-            opacity: 0;
-            animation: radar-pulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-        }
-
-        .disc-pulse-wave.delay {
-            animation-delay: 1.2s;
-        }
-
-        .disc-ring-svg {
-            position: absolute;
-            inset: 0;
-            width: 100%;
-            height: 100%;
-            transform: rotate(-90deg);
-        }
-
-        .disc-ring-bg {
-            fill: none;
-            stroke: rgba(255, 255, 255, 0.08);
-            stroke-width: 4;
-        }
-
-        .disc-ring-fill {
-            fill: none;
-            stroke: url(#ripRingGrad);
-            stroke-width: 4.5;
-            stroke-linecap: round;
-            stroke-dasharray: 565.48;
-            stroke-dashoffset: 565.48;
-            transition: stroke-dashoffset 0.35s ease;
-            filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.65));
-        }
-
-        .hero-disc {
-            position: relative;
-            z-index: 2;
-            width: 106px;
-            height: 106px;
-            object-fit: contain;
-            filter: drop-shadow(0 18px 36px rgba(238, 165, 9, 0.28));
-            animation: float-disc-3d 4.6s ease-in-out infinite;
-        }
-
-        .hero-disc.spinning {
-            width: 118px;
-            height: 118px;
-            animation: spin-disc 2.6s linear infinite;
-            filter: drop-shadow(0 0 28px rgba(56, 189, 248, 0.38));
-        }
-
-        @keyframes float-disc-3d {
-            0%, 100% { transform: translateY(0px) rotateX(6deg) rotateY(-8deg) rotateZ(0deg); }
-            50% { transform: translateY(-10px) rotateX(-6deg) rotateY(8deg) rotateZ(6deg); }
-        }
-
-        @keyframes halo-breathe {
-            0%, 100% { transform: scale(0.95); opacity: 0.65; }
-            50% { transform: scale(1.16); opacity: 1; }
+        @keyframes float-disc-gentle {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-6px); }
         }
 
         @keyframes radar-pulse {
-            0% { transform: scale(0.85); opacity: 0.7; }
-            100% { transform: scale(1.55); opacity: 0; }
+            0% { transform: scale(0.96) translateZ(2px); opacity: 0.65; }
+            100% { transform: scale(1.26) translateZ(2px); opacity: 0; }
         }
 
         @keyframes spin-disc {
-            from { transform: rotate(0deg); }
-            to { transform: rotate(360deg); }
-        }
-
-        @keyframes spin-disc-rev {
-            from { transform: rotate(360deg); }
-            to { transform: rotate(0deg); }
+            from { transform: rotateZ(0deg); }
+            to { transform: rotateZ(360deg); }
         }
 
         /* Choice Cards */
@@ -520,10 +619,14 @@
 
         .choice-card:hover, .choice-card:focus {
             background: rgba(26, 26, 34, 0.95);
-            border-color: rgba(255, 255, 255, 0.42);
-            transform: translateY(-6px) scale(1.02);
-            box-shadow: 0 24px 48px rgba(0, 0, 0, 0.65), 0 0 24px rgba(56, 189, 248, 0.12);
+            border-color: rgba(255, 255, 255, 0.36);
+            transform: translateY(-4px) scale(1.015) rotateX(2deg);
+            box-shadow: 0 18px 36px rgba(0, 0, 0, 0.58);
             outline: none;
+        }
+
+        .choice-card:active {
+            transform: translateY(-1px) scale(0.985) rotateX(-2deg);
         }
 
         .choice-card.selected {
@@ -651,7 +754,7 @@
             outline: none;
         }
 
-        .btn:active:not(:disabled) { transform: scale(0.97); }
+        .btn:active:not(:disabled) { transform: translateY(1px) scale(0.97) rotateX(-3deg); }
         .btn:disabled { opacity: 0.38; cursor: not-allowed; }
 
         .btn.primary {
@@ -967,6 +1070,31 @@
         <div class="ambient-orb orb-2"></div>
     </div>
 
+    <!-- PERSISTENT DISC (STAYS ON SCREEN -> TILTS INTO 3D SPINNING VINYL PLATTER ON RIP) -->
+    <div class="persistent-disc-layer">
+        <div class="turntable-rig">
+            <div class="turntable-shadow"></div>
+            <div class="turntable-edge"></div>
+            <div class="turntable-pulse"></div>
+            <div class="turntable-pulse delay"></div>
+            <svg class="turntable-ring-svg" viewBox="0 0 200 200">
+                <defs>
+                    <linearGradient id="ripRingGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stop-color="#38bdf8"/>
+                        <stop offset="100%" stop-color="#4ade80"/>
+                    </linearGradient>
+                </defs>
+                <circle class="turntable-ring-bg" cx="100" cy="100" r="96"></circle>
+                <circle class="turntable-ring-fill" id="rip-ring-fill" cx="100" cy="100" r="96"></circle>
+            </svg>
+            <div class="turntable-platter">
+                <img src="RipDisc.svg" alt="RipDisc">
+                <div class="turntable-grooves"></div>
+            </div>
+            <div class="turntable-sheen"></div>
+        </div>
+    </div>
+
     <!-- FLOATING TOP BAR -->
     <header class="topbar">
         <div class="topbar-group">
@@ -1007,10 +1135,6 @@
         <!-- STEP 0: CHOOSE MODE -->
         <section class="step-screen active" id="step-mode">
             <div class="step-inner">
-                <div class="disc-stage">
-                    <div class="disc-halo"></div>
-                    <img src="RipDisc.svg" alt="RipDisc" class="hero-disc">
-                </div>
                 <div class="step-eyebrow">Rowe Disc Ripper</div>
                 <h1 class="step-prompt">What are you ripping?</h1>
                 <div class="choice-grid">
@@ -1158,24 +1282,6 @@
         <!-- RIPPING IN PROGRESS STEP -->
         <section class="step-screen" id="step-ripping">
             <div class="step-inner">
-                <div class="disc-stage ripping">
-                    <div class="disc-halo"></div>
-                    <div class="disc-pulse-wave"></div>
-                    <div class="disc-pulse-wave delay"></div>
-                    <div class="disc-orbit"></div>
-                    <div class="disc-orbit-rev"></div>
-                    <svg class="disc-ring-svg" viewBox="0 0 196 196">
-                        <defs>
-                            <linearGradient id="ripRingGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                                <stop offset="0%" stop-color="#38bdf8"/>
-                                <stop offset="100%" stop-color="#4ade80"/>
-                            </linearGradient>
-                        </defs>
-                        <circle class="disc-ring-bg" cx="98" cy="98" r="90"></circle>
-                        <circle class="disc-ring-fill" id="rip-ring-fill" cx="98" cy="98" r="90"></circle>
-                    </svg>
-                    <img src="RipDisc.svg" alt="" class="hero-disc spinning">
-                </div>
                 <div class="step-eyebrow" id="rip-step-eyebrow">Working</div>
                 <h1 class="step-prompt" id="rip-step-title" style="font-size: 1.65rem;">Extracting tracks...</h1>
                 <div class="pct-big" id="rip-pct-label">0.0%</div>
