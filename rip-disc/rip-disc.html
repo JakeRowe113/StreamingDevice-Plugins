@@ -1441,16 +1441,15 @@
             <div class="step-inner">
                 <div class="step-eyebrow" id="track-mode-eyebrow">Track Mode</div>
                 <h1 class="step-prompt">How should tracks be picked?</h1>
-                <div class="choice-grid">
-                    <button class="choice-card selected" id="btn-track-mode-all" onclick="chooseTrackMode('all')">
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; max-width: 400px;">
+                    <button class="choice-card selected" id="btn-track-mode-all" onclick="chooseTrackMode('all')" style="width: 100%;">
                         <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                         <span class="choice-title">Rip All Tracks</span>
                         <span class="choice-desc" id="track-mode-all-desc">Default • Start immediately without scanning</span>
                     </button>
-                    <button class="choice-card" id="btn-track-mode-select" onclick="chooseTrackMode('select')">
-                        <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
-                        <span class="choice-title">Select Tracks</span>
-                        <span class="choice-desc" id="track-mode-select-desc">Scan disc first &amp; pick exact title(s) to rip</span>
+                    <button class="btn" id="btn-track-mode-select" onclick="chooseTrackMode('select')" style="background: rgba(255,255,255,0.03); border-color: rgba(255,255,255,0.08); color: var(--soft); font-size: 0.84rem; padding: 9px 18px; display: inline-flex; flex-direction: column; align-items: center; gap: 2px;">
+                        <span style="color: #d4d4d8; font-weight: 600;">Or select specific tracks manually</span>
+                        <span id="track-mode-select-desc" style="font-size: 0.74rem; color: var(--muted); font-weight: 400;">Scan disc first &amp; pick exact title(s) to rip</span>
                     </button>
                 </div>
                 <div class="nav-actions">
