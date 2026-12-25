@@ -113,8 +113,9 @@
         });
 
         // Update persistent disc & ambient backdrop state
-        const isInnerPrompt = nextId !== 'step-mode' && nextId !== 'step-ripping' && nextId !== 'step-done';
+        const isInnerPrompt = nextId !== 'step-mode' && nextId !== 'step-select-tracks' && nextId !== 'step-ripping' && nextId !== 'step-done';
         document.body.classList.toggle('step-inner-prompt', isInnerPrompt);
+        document.body.classList.toggle('state-track-select', nextId === 'step-select-tracks');
         document.body.classList.toggle('state-ripping', nextId === 'step-ripping');
         document.body.classList.toggle('state-done', nextId === 'step-done');
         if (nextId !== 'step-done') document.body.classList.remove('state-done-ok');

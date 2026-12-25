@@ -278,6 +278,15 @@
             opacity: 0.92;
         }
 
+        /* Zoomed top-down 2D spinning disc filling the background on the Track Select screen */
+        body.state-track-select .turntable-rig {
+            margin-top: calc(50vh - min(42vh, 42vw));
+            width: min(84vh, 84vw);
+            height: min(84vh, 84vw);
+            transform: none;
+            opacity: 0.26;
+        }
+
         /* Dramatic low-angle 3D vinyl turntable spanning wide across the lower screen */
         body.state-ripping .turntable-rig {
             margin-top: calc(100vh - 340px);
@@ -334,6 +343,10 @@
             justify-content: center;
             transform-style: preserve-3d;
             animation: float-disc-gentle 4.2s ease-in-out infinite;
+        }
+
+        body.state-track-select .turntable-platter {
+            animation: spin-disc 10s linear infinite;
         }
 
         body.state-ripping .turntable-platter {
