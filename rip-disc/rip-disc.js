@@ -5,6 +5,8 @@
     const os = require('os');
     const path = require('path');
     const { execFile, spawn } = require('child_process');
+    let ipcRenderer = null;
+    try { ipcRenderer = require('electron').ipcRenderer; } catch (e) {}
 
     const CONFIG_STORAGE_KEY = 'rip_disc_config_v1';
     const DEFAULT_CONFIG = {
@@ -19,6 +21,7 @@
     let movieFormat = 'b'; // 'b' = Blu-Ray 1080p, 'd' = DVD 480p
     let activeJob = null; // { proc, cancelled }
     let discReady = false;
+    let lastDiscMediaKey = '';
     let tools = { makemkv: null, handbrake: null, ffprobe: null };
     let logLines = [];
 
@@ -72,6 +75,38 @@
                 { label: 'ffprobe', ok: Boolean(ffprobe) }
             ].map(t => `<span class="dep-pill ${t.ok ? 'ready' : 'error'}"><span class="dot"></span>${t.label}</span>`).join('');
         }
+
+        const mkvStatus = document.getElementById('tool-makemkv-status');
+        const hbStatus = document.getElementById('tool-handbrake-status');
+        const mkvBtn = document.getElementById('btn-install-makemkv');
+        const hbBtn = document.getElementById('btn-install-handbrake');
+        if (mkvStatus) mkvStatus.textContent = makemkv ? `Installed (${makemkv})` : 'Not installed';
+        if (hbStatus) hbStatus.textContent = handbrake ? `Installed (${handbrake})${ffprobe ? ' • ffprobe ready' : ' • ffprobe missing'}` : 'Not installed';
+        if (mkvBtn) mkvBtn.textContent = makemkv ? 'Update' : 'Install';
+        if (hbBtn) hbBtn.textContent = handbrake ? 'Update' : 'Install';
+
+        updateStartButtonsState();
+    }
+
+    function updateStartButtonsState() {
+        const movieBtn = document.getElementById('btn-start-movie');
+        const tvBtn = document.getElementById('btn-start-tv');
+        const busy = Boolean(activeJob);
+        const missingTools = !tools.makemkv || !tools.handbrake;
+        const canStart = !busy && !missingTools && discReady;
+
+        if (movieBtn) {
+            movieBtn.disabled = !canStart;
+            movieBtn.textContent = busy
+                ? 'Ripping...'
+                : (missingTools ? 'Install Tools First' : (discReady ? 'Start Movie Rip' : 'Insert a Disc to Start'));
+        }
+        if (tvBtn) {
+            tvBtn.disabled = !canStart;
+            tvBtn.textContent = busy
+                ? 'Ripping...'
+                : (missingTools ? 'Install Tools First' : (discReady ? 'Start TV Rip' : 'Insert a Disc to Start'));
+        }
     }
 
     function getActiveTempDir() {
@@ -103,31 +138,49 @@
 
         if (!dev) {
             discReady = false;
+            lastDiscMediaKey = '';
             if (badge) badge.className = 'badge';
             if (text) text.textContent = 'No optical drive';
         } else {
-            let label = '';
-            const lbRes = await runCmd('lsblk', ['-no', 'LABEL', dev], 2500);
-            if (lbRes.ok) label = lbRes.stdout.trim().split('\n')[0].trim();
-
-            let hasMedia = Boolean(label);
-            if (!hasMedia) {
-                try {
-                    const real = fs.realpathSync(dev);
-                    const base = path.basename(real);
-                    const szPath = `/sys/block/${base}/size`;
-                    if (fs.existsSync(szPath)) {
-                        const sectors = parseInt(fs.readFileSync(szPath, 'utf8').trim(), 10);
-                        if (Number.isFinite(sectors) && sectors > 2048) hasMedia = true;
-                    }
-                } catch (e) {}
+            // Query kernel udev properties directly — accurate in real time for tray/media state
+            const udevRes = await runCmd('udevadm', ['info', '--query=property', `--name=${dev}`], 2500);
+            const props = {};
+            if (udevRes.ok && udevRes.stdout) {
+                udevRes.stdout.split('\n').forEach(line => {
+                    const idx = line.indexOf('=');
+                    if (idx > 0) props[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+                });
             }
+
+            const hasMedia = props.ID_CDROM_MEDIA === '1';
+            let label = (props.ID_FS_LABEL || '').replace(/_/g, ' ').trim();
+            if (hasMedia && !label) {
+                const lbRes = await runCmd('lsblk', ['-no', 'LABEL', dev], 2000);
+                if (lbRes.ok) label = lbRes.stdout.trim().split('\n')[0].replace(/_/g, ' ').trim();
+            }
+
+            let mediaType = '';
+            if (props.ID_CDROM_MEDIA_BD === '1') mediaType = 'Blu-Ray';
+            else if (props.ID_CDROM_MEDIA_DVD === '1') mediaType = 'DVD';
+            else if (props.ID_CDROM_MEDIA_CD === '1') mediaType = 'CD';
 
             discReady = hasMedia;
             if (hasMedia) {
+                const display = label
+                    ? (mediaType ? `${label} (${mediaType})` : label)
+                    : (mediaType ? `${mediaType} Disc` : 'Disc inserted');
                 if (badge) badge.className = 'badge ready';
-                if (text) text.textContent = label || 'Disc detected';
+                if (text) text.textContent = display;
+
+                // Auto-select Blu-Ray vs DVD format when a new disc is inserted
+                const mediaKey = `${label}|${mediaType}`;
+                if (mediaKey !== lastDiscMediaKey) {
+                    lastDiscMediaKey = mediaKey;
+                    if (mediaType === 'Blu-Ray') window.selectMovieFormat('b');
+                    else if (mediaType === 'DVD') window.selectMovieFormat('d');
+                }
             } else {
+                lastDiscMediaKey = '';
                 if (badge) badge.className = 'badge warn';
                 if (text) text.textContent = 'No disc inserted';
             }
@@ -139,6 +192,8 @@
         const tempBtn = document.getElementById('rip-btn-temp');
         if (sumEl) sumEl.textContent = `Temp: ${tempDir} (${free})`;
         if (tempBtn) tempBtn.textContent = cfg.useAltTemp ? 'Temp: Alt' : 'Temp: Main';
+
+        updateStartButtonsState();
     }
 
     function appendLog(line) {
@@ -179,7 +234,7 @@
     }
 
     function setBusy(busy) {
-        ['btn-start-movie', 'btn-start-tv', 'rip-btn-temp', 'rip-btn-eject'].forEach(id => {
+        ['rip-btn-temp', 'rip-btn-eject', 'btn-install-all-tools', 'btn-install-makemkv', 'btn-install-handbrake'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.disabled = busy;
         });
@@ -187,6 +242,7 @@
         if (cancelBtn) cancelBtn.style.display = busy ? '' : 'none';
         const discArt = document.getElementById('rip-disc-art');
         if (discArt) discArt.classList.toggle('is-ripping', Boolean(busy));
+        updateStartButtonsState();
     }
 
     function spawnTracked(bin, args, onLine) {
@@ -407,6 +463,130 @@
         setVal('cfg-temp-main', cfg.tempMain);
         setVal('cfg-temp-alt', cfg.tempAlt);
     }
+
+    // --- MakeMKV Key Management ---
+    function getMakeMkvConfPaths() {
+        const home = os.homedir();
+        const paths = [path.join(home, '.MakeMKV', 'settings.conf')];
+        const snapCurrent = path.join(home, 'snap', 'makemkv', 'current');
+        if (fs.existsSync(snapCurrent)) {
+            paths.push(path.join(snapCurrent, '.MakeMKV', 'settings.conf'));
+        }
+        return paths;
+    }
+
+    function loadMakeMkvKeyUi() {
+        const input = document.getElementById('cfg-makemkv-key');
+        const badge = document.getElementById('makemkv-key-badge');
+        let foundKey = '';
+        for (const p of getMakeMkvConfPaths()) {
+            try {
+                if (fs.existsSync(p)) {
+                    const content = fs.readFileSync(p, 'utf8');
+                    const m = content.match(/^\s*app_Key\s*=\s*"([^"]*)"/m);
+                    if (m && m[1].trim()) {
+                        foundKey = m[1].trim();
+                        break;
+                    }
+                }
+            } catch (e) {}
+        }
+        if (input) input.value = foundKey;
+        if (badge) {
+            badge.className = `dep-pill ${foundKey ? 'ready' : ''}`;
+            badge.innerHTML = `<span class="dot"></span>${foundKey ? 'Key Configured' : 'No Key Set'}`;
+        }
+    }
+
+    window.toggleMakeMkvKeyVis = function () {
+        const input = document.getElementById('cfg-makemkv-key');
+        const btn = document.getElementById('btn-toggle-key-vis');
+        if (!input || !btn) return;
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.textContent = show ? 'Hide' : 'Show';
+    };
+
+    window.saveMakeMkvKey = function () {
+        const input = document.getElementById('cfg-makemkv-key');
+        if (!input) return;
+        const key = input.value.trim().replace(/["\r\n]/g, '');
+        input.value = key;
+
+        const targets = getMakeMkvConfPaths();
+        let written = 0;
+        for (const confPath of targets) {
+            try {
+                fs.mkdirSync(path.dirname(confPath), { recursive: true, mode: 0o700 });
+                let content = fs.existsSync(confPath) ? fs.readFileSync(confPath, 'utf8') : '';
+                if (/^\s*app_Key\s*=.*$/m.test(content)) {
+                    content = content.replace(/^\s*app_Key\s*=.*$/m, `app_Key = "${key}"`);
+                } else {
+                    if (content.length > 0 && !content.endsWith('\n')) content += '\n';
+                    content += `app_Key = "${key}"\n`;
+                }
+                fs.writeFileSync(confPath, content, { mode: 0o600 });
+                written++;
+            } catch (e) {}
+        }
+
+        loadMakeMkvKeyUi();
+        setProgress('MakeMKV Key', 100);
+        if (written > 0) {
+            setResultBanner('success', key ? `MakeMKV key saved (${written} config file${written === 1 ? '' : 's'} updated).` : 'MakeMKV key cleared.');
+        } else {
+            setResultBanner('error', 'Failed to write MakeMKV settings.conf.');
+        }
+        setBusy(false);
+    };
+
+    // --- Install / Update MakeMKV & HandBrakeCLI ---
+    window.installOrUpdateTool = async function (action) {
+        if (activeJob) return;
+        const labels = {
+            'install-makemkv': 'Installing / Updating MakeMKV...',
+            'install-handbrake': 'Installing / Updating HandBrakeCLI & ffprobe...',
+            'install-all': 'Installing / Updating MakeMKV & HandBrakeCLI...'
+        };
+        logLines = [];
+        setResultBanner('', '');
+        activeJob = { proc: null, cancelled: false };
+        setBusy(true);
+        setProgress(labels[action] || 'Updating tools...', 15);
+        appendLog(labels[action] || action);
+
+        const onHelperLog = (_e, payload) => {
+            if (payload && payload.pluginId === 'rip-disc' && payload.line) {
+                appendLog(payload.line);
+            }
+        };
+        if (ipcRenderer) ipcRenderer.on('plugin-helper-log', onHelperLog);
+
+        try {
+            if (!ipcRenderer) throw new Error('Electron IPC unavailable.');
+            const res = await ipcRenderer.invoke('run-plugin-helper', {
+                pluginId: 'rip-disc',
+                scriptName: 'rip-disc-helper.sh',
+                args: [action]
+            });
+            if (res && res.ok) {
+                setProgress('Tools Ready', 100);
+                setResultBanner('success', '✓ Tools installed / updated successfully.');
+            } else {
+                const errText = (res && (res.stderr || res.stdout)) || 'Permission denied. Re-run install.sh to authorize rip-disc-helper.sh in sudoers.';
+                appendLog(errText);
+                setResultBanner('error', errText.split('\n')[0]);
+            }
+        } catch (err) {
+            appendLog(`✗ ${err.message}`);
+            setResultBanner('error', err.message || 'Tool install/update failed.');
+        } finally {
+            if (ipcRenderer) ipcRenderer.removeListener('plugin-helper-log', onHelperLog);
+            activeJob = null;
+            setBusy(false);
+            await detectTools();
+        }
+    };
 
     // --- Rip Pipelines ---
     window.startMovieRip = async function () {
@@ -655,6 +835,7 @@
 
     // Init
     syncPathsForm();
+    loadMakeMkvKeyUi();
     window.updateMoviePreview();
     window.updateTvPreview();
     detectTools();

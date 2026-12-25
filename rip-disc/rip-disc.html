@@ -749,28 +749,71 @@
                 </div>
 
                 <!-- PATHS & TOOLS -->
-                <div class="card" id="panel-paths" style="display: none;">
-                    <div class="form-grid">
-                        <div class="field full">
-                            <label for="cfg-movie-lib">Movies Library</label>
-                            <input type="text" id="cfg-movie-lib" class="input">
+                <div id="panel-paths" style="display: none; flex-direction: column; gap: 18px;">
+                    <div class="card">
+                        <div class="card-title-row">
+                            <h3 class="card-title">Tools &amp; Updates</h3>
+                            <button class="btn primary" id="btn-install-all-tools" style="padding: 8px 16px; font-size: 0.82rem;" onclick="installOrUpdateTool('install-all')">Install / Update All</button>
                         </div>
-                        <div class="field full">
-                            <label for="cfg-tv-lib">TV Shows Library</label>
-                            <input type="text" id="cfg-tv-lib" class="input">
-                        </div>
-                        <div class="field">
-                            <label for="cfg-temp-main">Primary Temp Directory</label>
-                            <input type="text" id="cfg-temp-main" class="input">
-                        </div>
-                        <div class="field">
-                            <label for="cfg-temp-alt">Alternate Temp Directory</label>
-                            <input type="text" id="cfg-temp-alt" class="input">
+
+                        <div style="display: flex; flex-direction: column; gap: 12px;">
+                            <div class="action-bar" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border-subtle); border-radius: 10px;">
+                                <div>
+                                    <div style="font-size: 0.9rem; font-weight: 600;">MakeMKV</div>
+                                    <div class="sub" id="tool-makemkv-status">Checking...</div>
+                                </div>
+                                <button class="btn" id="btn-install-makemkv" style="padding: 7px 14px; font-size: 0.8rem;" onclick="installOrUpdateTool('install-makemkv')">Install / Update</button>
+                            </div>
+
+                            <div class="action-bar" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border-subtle); border-radius: 10px;">
+                                <div>
+                                    <div style="font-size: 0.9rem; font-weight: 600;">HandBrakeCLI &amp; ffprobe</div>
+                                    <div class="sub" id="tool-handbrake-status">Checking...</div>
+                                </div>
+                                <button class="btn" id="btn-install-handbrake" style="padding: 7px 14px; font-size: 0.8rem;" onclick="installOrUpdateTool('install-handbrake')">Install / Update</button>
+                            </div>
                         </div>
                     </div>
-                    <div class="action-bar">
-                        <button class="btn" onclick="resetRipPaths()">Reset Defaults</button>
-                        <button class="btn primary" onclick="saveRipPaths()">Save Paths</button>
+
+                    <div class="card">
+                        <div class="card-title-row">
+                            <h3 class="card-title">MakeMKV Registration Key</h3>
+                            <span class="dep-pill" id="makemkv-key-badge"><span class="dot"></span>Checking...</span>
+                        </div>
+                        <div class="field">
+                            <label for="cfg-makemkv-key">Beta / License Key (writes to <code>~/.MakeMKV/settings.conf</code>)</label>
+                            <div style="display: flex; gap: 8px; align-items: center;">
+                                <input type="password" id="cfg-makemkv-key" class="input" style="flex: 1; font-family: monospace;" placeholder="T-..." autocomplete="off" onkeydown="if(event.key==='Enter') saveMakeMkvKey()">
+                                <button type="button" class="btn" id="btn-toggle-key-vis" style="padding: 10px 14px;" onclick="toggleMakeMkvKeyVis()">Show</button>
+                                <button type="button" class="btn primary" style="padding: 10px 18px;" onclick="saveMakeMkvKey()">Save Key</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <h3 class="card-title">Library &amp; Temp Paths</h3>
+                        <div class="form-grid">
+                            <div class="field full">
+                                <label for="cfg-movie-lib">Movies Library</label>
+                                <input type="text" id="cfg-movie-lib" class="input">
+                            </div>
+                            <div class="field full">
+                                <label for="cfg-tv-lib">TV Shows Library</label>
+                                <input type="text" id="cfg-tv-lib" class="input">
+                            </div>
+                            <div class="field">
+                                <label for="cfg-temp-main">Primary Temp Directory</label>
+                                <input type="text" id="cfg-temp-main" class="input">
+                            </div>
+                            <div class="field">
+                                <label for="cfg-temp-alt">Alternate Temp Directory</label>
+                                <input type="text" id="cfg-temp-alt" class="input">
+                            </div>
+                        </div>
+                        <div class="action-bar">
+                            <button class="btn" onclick="resetRipPaths()">Reset Defaults</button>
+                            <button class="btn primary" onclick="saveRipPaths()">Save Paths</button>
+                        </div>
                     </div>
                 </div>
 
