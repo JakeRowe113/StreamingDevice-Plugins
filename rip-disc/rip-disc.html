@@ -1213,7 +1213,7 @@
                     <button class="choice-card" id="fmt-uhd" style="display: none;" onclick="chooseMovieFormat('u')">
                         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="2.5"></circle></svg>
                         <span class="choice-title">4K UHD</span>
-                        <span class="choice-desc">2160p • MKV with all subtitles</span>
+                        <span class="choice-desc" id="fmt-uhd-desc">2160p HDR10 • 10-bit H.265 MKV</span>
                     </button>
                     <button class="choice-card" id="fmt-bluray" onclick="chooseMovieFormat('b')">
                         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="2.5"></circle></svg>
@@ -1376,9 +1376,19 @@
                     <div class="s-row" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border); border-radius: 10px;">
                         <div>
                             <div style="font-size: 0.88rem; font-weight: 600;">Enable 4K UHD (2160p) Option</div>
-                            <div class="s-sub">Show 4K UHD in the format picker (for LibreDrive-flashed or UHD-capable drives)</div>
+                            <div class="s-sub">Show 4K UHD in the format picker (auto-enabled for UHD &amp; LibreDrive drives)</div>
                         </div>
                         <input type="checkbox" id="cfg-enable-4k" onchange="toggleEnable4kOption(this.checked)" style="width: 18px; height: 18px; cursor: pointer;">
+                    </div>
+                    <div class="s-row" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border); border-radius: 10px;">
+                        <div>
+                            <div style="font-size: 0.88rem; font-weight: 600;">4K UHD Encoding Mode</div>
+                            <div class="s-sub">10-bit H.265 HDR10 uses NVENC GPU when available; Remux skips re-encoding for lossless Dolby Vision + Atmos</div>
+                        </div>
+                        <select id="cfg-uhd-mode" onchange="setUhdMode(this.value)" style="background: #14141a; color: #f4f4f5; border: 1px solid var(--border-strong); border-radius: 8px; padding: 7px 10px; font-size: 0.82rem; font-family: inherit;">
+                            <option value="encode">4K HDR10 H.265 (10-bit)</option>
+                            <option value="remux">Lossless 4K Remux (Fastest)</option>
+                        </select>
                     </div>
                 </div>
 

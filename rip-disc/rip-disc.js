@@ -16,7 +16,8 @@
         tempMain: path.join(os.homedir(), 'tmp'),
         tempAlt: '/mnt/data/Temp',
         useAltTemp: false,
-        enable4k: false
+        enable4k: false,
+        uhdMode: 'encode' // 'encode' | 'remux'
     };
 
     let cfg = loadConfig();
@@ -256,8 +257,16 @@
         const modelSub = document.getElementById('rip-drive-model-sub');
         const capBadges = document.getElementById('rip-drive-cap-badges');
         const enable4kBox = document.getElementById('cfg-enable-4k');
+        const uhdModeSel = document.getElementById('cfg-uhd-mode');
+        const uhdDesc = document.getElementById('fmt-uhd-desc');
         if (modelSub) modelSub.textContent = driveCaps.model || 'No optical drive detected';
         if (enable4kBox) enable4kBox.checked = Boolean(cfg.enable4k);
+        if (uhdModeSel) uhdModeSel.value = cfg.uhdMode === 'remux' ? 'remux' : 'encode';
+        if (uhdDesc) {
+            uhdDesc.textContent = cfg.uhdMode === 'remux'
+                ? '2160p Lossless Remux • Untouched HDR / Atmos MKV'
+                : '2160p HDR10 • 10-bit H.265 MKV + Atmos passthrough';
+        }
         if (capBadges) {
             const list = [];
             if (showDvd) list.push('DVD');
@@ -272,6 +281,15 @@
         persistConfig();
         updateMovieFormatOptionsUi();
         showToast(cfg.enable4k ? '4K UHD (2160p) option enabled' : '4K UHD option disabled');
+    };
+
+    window.setUhdMode = function (mode) {
+        cfg.uhdMode = mode === 'remux' ? 'remux' : 'encode';
+        persistConfig();
+        updateMovieFormatOptionsUi();
+        showToast(cfg.uhdMode === 'remux'
+            ? '4K UHD set to Lossless Remux (fastest, no re-encode)'
+            : '4K UHD set to 10-bit H.265 HDR10 encoding');
     };
 
     window.nextFromMovieYear = function () {
@@ -491,7 +509,7 @@
             const modelClean = (props.ID_MODEL || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
             const supportsDvd = props.ID_CDROM_DVD === '1' || props.ID_CDROM_DVD_R === '1' || props.ID_CDROM_BD === '1';
             const supportsBd = props.ID_CDROM_BD === '1' || props.ID_CDROM_BD_R === '1' || props.ID_CDROM_BD_RE === '1';
-            const uhdNative = supportsBd && /\b(UHD|WH16NS60|BH16NS60|BU40N|BP60NB10|BDR-S12|BDR-S13|BDR-212|BDR-XD07UHD|BDR-XD08)\b/i.test(modelClean);
+            const uhdNative = supportsBd && /\b(UHD|WH16NS40|WH16NS60|BH16NS40|BH16NS55|BH16NS60|BW-16D1HT|BU40N|BP50NB40|BP60NB10|BDR-S12|BDR-S13|BDR-212|BDR-XS07|BDR-XD07UHD|BDR-XD08)\b/i.test(modelClean);
             driveCaps = {
                 model: modelClean,
                 dvd: supportsDvd,
@@ -508,7 +526,32 @@
             let label = rawLabel.replace(/_/g, ' ').trim();
 
             let mediaType = '';
-            if (props.ID_CDROM_MEDIA_BD === '1') mediaType = 'Blu-Ray';
+            if (props.ID_CDROM_MEDIA_BD === '1') {
+                let isUhdDisc = false;
+                try {
+                    const realDev = fs.realpathSync(dev);
+                    const sectors = parseInt(fs.readFileSync(`/sys/block/${path.basename(realDev)}/size`, 'utf8').trim(), 10);
+                    // BD-66 / BD-100 UHD discs exceed 50 GiB (104,857,600 512-byte sectors)
+                    if (Number.isFinite(sectors) && sectors > 105000000) isUhdDisc = true;
+                } catch (e) {}
+                if (!isUhdDisc) {
+                    const mpRes = await runCmd('lsblk', ['-no', 'MOUNTPOINT', dev], 1500);
+                    const mp = mpRes.ok ? mpRes.stdout.trim().split('\n')[0].trim() : '';
+                    if (mp) {
+                        try {
+                            const idxPath = path.join(mp, 'BDMV', 'index.bdmv');
+                            if (fs.existsSync(idxPath)) {
+                                const fd = fs.openSync(idxPath, 'r');
+                                const buf = Buffer.alloc(8);
+                                fs.readSync(fd, buf, 0, 8, 0);
+                                fs.closeSync(fd);
+                                if (buf.toString('ascii') === 'INDX0300') isUhdDisc = true;
+                            }
+                        } catch (e) {}
+                    }
+                }
+                mediaType = isUhdDisc ? '4K UHD' : 'Blu-Ray';
+            }
             else if (props.ID_CDROM_MEDIA_DVD === '1') mediaType = 'DVD';
             else if (props.ID_CDROM_MEDIA_CD === '1') mediaType = 'CD';
 
@@ -524,7 +567,8 @@
                 const mediaKey = `${label}|${mediaType}`;
                 if (mediaKey !== lastDiscMediaKey) {
                     lastDiscMediaKey = mediaKey;
-                    if (mediaType === 'Blu-Ray') movieFormat = 'b';
+                    if (mediaType === '4K UHD') movieFormat = 'u';
+                    else if (mediaType === 'Blu-Ray') movieFormat = 'b';
                     else if (mediaType === 'DVD') movieFormat = 'd';
                 }
             } else {
@@ -1219,6 +1263,7 @@
                 movie: (document.getElementById('movie-title')?.value || '').trim(),
                 year: (document.getElementById('movie-year')?.value || '').trim(),
                 format: movieFormat,
+                uhdMode: cfg.uhdMode === 'remux' ? 'remux' : 'encode',
                 tempDir: getActiveTempDir(),
                 movieLib: cfg.movieLib
             };
@@ -1234,6 +1279,7 @@
                 season: seasonNum,
                 startEp,
                 tvFilter,
+                uhdMode: cfg.uhdMode === 'remux' ? 'remux' : 'encode',
                 tempDir: getActiveTempDir(),
                 tvLib: cfg.tvLib
             };

@@ -15,8 +15,9 @@ ACTION="${1:-}"
 install_deps() {
     echo "Updating package lists..."
     apt-get update -qq
-    echo "Installing / updating VLC, Blu-Ray, and DVD playback packages..."
+    echo "Installing / updating VLC, Blu-Ray, 4K UHD, and DVD playback packages..."
     apt-get install -y vlc libbluray2 libbluray-bdj libaacs0 eject
+    apt-get install -y libbdplus0 >/dev/null 2>&1 || true
 
     # Install libdvd-pkg (builds libdvdcss2 for commercial encrypted DVDs) if available
     if apt-cache show libdvd-pkg >/dev/null 2>&1; then
@@ -25,6 +26,12 @@ install_deps() {
         echo "libdvd-pkg libdvd-pkg/post-invoke_hook-install boolean true" | debconf-set-selections || true
         apt-get install -y libdvd-pkg
         dpkg-reconfigure -f noninteractive libdvd-pkg || true
+    fi
+
+    if [[ -e /snap/makemkv/current/usr/lib/libmmbd.so.0 || -e /usr/lib/libmmbd.so.0 || -e /usr/local/lib/libmmbd.so.0 ]]; then
+        echo "MakeMKV libmmbd detected — 4K UHD (AACS 2.0/2.1) playback bridge ready."
+    else
+        echo "Note: Install MakeMKV (via RipDisc Settings) to enable commercial 4K UHD Blu-Ray decryption."
     fi
 
     echo "Disc playback tools ready."

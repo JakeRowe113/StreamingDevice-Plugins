@@ -2,6 +2,7 @@
     'use strict';
 
     const fs = require('fs');
+    const path = require('path');
     const { execFile } = require('child_process');
     let ipcRenderer = null;
     try { ipcRenderer = require('electron').ipcRenderer; } catch (e) {}
@@ -10,11 +11,11 @@
         dev: '/dev/sr0',
         hasDrive: false,
         hasMedia: false,
-        mediaType: 'dvd', // 'dvd' | 'bluray' | 'cd'
+        mediaType: 'dvd', // 'dvd' | 'bluray' | 'uhd' | 'cd'
         mediaLabel: '',
         model: ''
     };
-    let deps = { vlc: false, dvdcss: false, bluray: false, aacs: false };
+    let deps = { vlc: false, dvdcss: false, bluray: false, aacs: false, mmbd: false };
     let busy = false;
     let toastTimer = null;
 
@@ -45,11 +46,18 @@
             runCmd('ldconfig', ['-p'], 3000)
         ]);
         const ldText = ldRes.ok ? ldRes.stdout : '';
+        const hasMmbd = [
+            '/snap/makemkv/current/usr/lib/libmmbd.so.0',
+            '/usr/lib/libmmbd.so.0',
+            '/usr/lib/x86_64-linux-gnu/libmmbd.so.0',
+            '/usr/local/lib/libmmbd.so.0'
+        ].some(p => { try { return fs.existsSync(p); } catch (e) { return false; } });
         deps = {
             vlc: Boolean(vlcRes.ok && vlcRes.stdout.trim()),
             dvdcss: /libdvdcss\.so/i.test(ldText),
             bluray: /libbluray\.so/i.test(ldText),
-            aacs: /libaacs\.so/i.test(ldText)
+            aacs: /libaacs\.so/i.test(ldText),
+            mmbd: hasMmbd
         };
 
         const badgesEl = document.getElementById('dp-lib-badges');
@@ -58,7 +66,8 @@
                 { name: 'VLC', ok: deps.vlc },
                 { name: 'libdvdcss2', ok: deps.dvdcss },
                 { name: 'libbluray', ok: deps.bluray },
-                { name: 'libaacs', ok: deps.aacs }
+                { name: 'libaacs', ok: deps.aacs },
+                { name: '4K UHD (libmmbd)', ok: deps.mmbd }
             ].map(d => `<span class="pill ${d.ok ? 'ready' : 'error'}"><span class="dot"></span>${d.name}</span>`).join('');
         }
 
@@ -66,10 +75,11 @@
         if (sumEl) {
             const missing = [];
             if (!deps.vlc) missing.push('VLC');
-            if (!deps.dvdcss) missing.push('libdvdcss2 (needed for commercial DVDs)');
+            if (!deps.dvdcss) missing.push('libdvdcss2 (commercial DVDs)');
             if (!deps.bluray) missing.push('libbluray');
+            if (!deps.mmbd) missing.push('MakeMKV libmmbd (4K UHD decryption)');
             sumEl.textContent = missing.length === 0
-                ? 'All playback libraries are installed and ready.'
+                ? 'All playback libraries are installed and ready (DVD, Blu-Ray & 4K UHD).'
                 : `Missing: ${missing.join(', ')}. Click Install / Update All to set up.`;
         }
         renderUi();
@@ -105,7 +115,31 @@
         const model = (props.ID_MODEL || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 
         let mediaType = 'dvd';
-        if (props.ID_CDROM_MEDIA_BD === '1') mediaType = 'bluray';
+        if (props.ID_CDROM_MEDIA_BD === '1') {
+            let isUhd = false;
+            try {
+                const realDev = fs.realpathSync(dev);
+                const sectors = parseInt(fs.readFileSync(`/sys/block/${path.basename(realDev)}/size`, 'utf8').trim(), 10);
+                if (Number.isFinite(sectors) && sectors > 105000000) isUhd = true;
+            } catch (e) {}
+            if (!isUhd) {
+                const mpRes = await runCmd('lsblk', ['-no', 'MOUNTPOINT', dev], 1500);
+                const mp = mpRes.ok ? mpRes.stdout.trim().split('\n')[0].trim() : '';
+                if (mp) {
+                    try {
+                        const idxPath = path.join(mp, 'BDMV', 'index.bdmv');
+                        if (fs.existsSync(idxPath)) {
+                            const fd = fs.openSync(idxPath, 'r');
+                            const buf = Buffer.alloc(8);
+                            fs.readSync(fd, buf, 0, 8, 0);
+                            fs.closeSync(fd);
+                            if (buf.toString('ascii') === 'INDX0300') isUhd = true;
+                        }
+                    } catch (e) {}
+                }
+            }
+            mediaType = isUhd ? 'uhd' : 'bluray';
+        }
         else if (props.ID_CDROM_MEDIA_DVD === '1') mediaType = 'dvd';
         else if (props.ID_CDROM_MEDIA_CD === '1') mediaType = 'cd';
 
@@ -137,7 +171,7 @@
                 : 'No optical drive detected on this machine.';
         }
 
-        const typeLabels = { bluray: 'Blu-Ray', dvd: 'DVD', cd: 'Audio CD' };
+        const typeLabels = { uhd: '4K UHD Blu-Ray', bluray: 'Blu-Ray', dvd: 'DVD', cd: 'Audio CD' };
         const typeName = typeLabels[driveState.mediaType] || 'Disc';
 
         if (typePill) {
