@@ -743,7 +743,7 @@
         const dev = ['/dev/sr0', '/dev/cdrom', '/dev/dvd'].find(d => {
             try { return fs.existsSync(d); } catch (e) { return false; }
         }) || '/dev/sr0';
-        await runCmd('udisksctl', ['unmount', '-b', dev], 3000);
+        await runCmd('udisksctl', ['unmount', '--no-user-interaction', '-b', dev], 3000);
         await runCmd('eject', ['-i', 'off', dev], 3000);
         let res = await runCmd('eject', [dev], 6000);
         if (!res.ok) res = await runCmd('eject', ['/dev/cdrom'], 6000);
