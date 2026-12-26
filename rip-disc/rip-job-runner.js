@@ -1,0 +1,1073 @@
+/**
+ * rip-job-runner.js
+ * Persistent background MakeMKV + HandBrakeCLI rip pipeline for StreamingDevice-Host.
+ * Lives in the Electron main process so ripping continues uninterrupted if the user
+ * navigates away from the RipDisc plugin page (e.g. to Home or another streaming app).
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFile, spawn } = require('child_process');
+const EventEmitter = require('events');
+
+const ROOT_LIBEXEC_DIR = '/usr/local/libexec/streaming-device';
+const PENDING_FILE = path.join(os.homedir(), '.config', 'streaming-device', 'rip-pending-transfer.json');
+
+function resolveRipHelperPath() {
+  const candidates = [
+    path.join(ROOT_LIBEXEC_DIR, 'rip-disc-helper.sh'),
+    path.join(os.homedir(), '.config', 'streaming-device', 'plugins', 'rip-disc', 'rip-disc-helper.sh')
+  ];
+  return candidates.find(p => {
+    try { return fs.existsSync(p); } catch (e) { return false; }
+  }) || null;
+}
+
+function runCmd(bin, args, timeout = 6000) {
+  return new Promise((resolve) => {
+    execFile(bin, args, { timeout }, (err, stdout, stderr) => {
+      resolve({
+        ok: !err,
+        stdout: (stdout || '').toString(),
+        stderr: (stderr || '').toString()
+      });
+    });
+  });
+}
+
+async function whichBin(candidates) {
+  for (const c of candidates) {
+    const res = await runCmd('which', [c], 2000);
+    if (res.ok && res.stdout.trim()) return res.stdout.trim().split('\n')[0].trim();
+  }
+  return null;
+}
+
+async function moveFileSafe(src, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  const dest = path.join(destDir, path.basename(src));
+  try {
+    fs.renameSync(src, dest);
+    return dest;
+  } catch (err) {
+    if (err && err.code === 'EXDEV') {
+      await fs.promises.copyFile(src, dest);
+      await fs.promises.unlink(src);
+      return dest;
+    }
+    throw err;
+  }
+}
+
+function getTempDirStats(dir) {
+  let count = 0;
+  let bytes = 0;
+  try {
+    if (dir && fs.existsSync(dir)) {
+      for (const f of fs.readdirSync(dir)) {
+        const full = path.join(dir, f);
+        try {
+          const st = fs.statSync(full);
+          if (st.isFile()) {
+            count++;
+            bytes += st.size;
+          }
+        } catch (e) {}
+      }
+    }
+  } catch (e) {}
+  return { count, bytes };
+}
+
+function cleanTempDir(dir) {
+  let removed = 0;
+  let freedBytes = 0;
+  try {
+    if (!dir || !fs.existsSync(dir)) return { removed, freedBytes };
+    for (const f of fs.readdirSync(dir)) {
+      const full = path.join(dir, f);
+      try {
+        const st = fs.statSync(full);
+        if (st.isFile()) {
+          fs.unlinkSync(full);
+          removed++;
+          freedBytes += st.size;
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return { removed, freedBytes };
+}
+
+class RipJobRunner extends EventEmitter {
+  constructor() {
+    super();
+    this.proc = null;
+    this.cancelled = false;
+    this.lastEmitAt = 0;
+    this.state = {
+      active: false,
+      done: false,
+      success: false,
+      mode: '',
+      stepEyebrow: '',
+      stepTitle: '',
+      pct: 0,
+      doneTitle: '',
+      doneSub: '',
+      logs: [],
+      pendingTransfer: null,
+      lastTempDir: '',
+      tempFileCount: 0,
+      tempSizeBytes: 0
+    };
+    this._loadPendingTransfer();
+  }
+
+  _loadPendingTransfer() {
+    try {
+      if (!fs.existsSync(PENDING_FILE)) return;
+      const parsed = JSON.parse(fs.readFileSync(PENDING_FILE, 'utf8'));
+      if (!parsed || !Array.isArray(parsed.files)) return;
+      const existing = parsed.files.filter(f => {
+        try { return fs.existsSync(f) && fs.statSync(f).isFile(); } catch (e) { return false; }
+      });
+      if (existing.length === 0) {
+        try { fs.unlinkSync(PENDING_FILE); } catch (e) {}
+        return;
+      }
+      parsed.files = existing;
+      this.state.pendingTransfer = parsed;
+    } catch (e) {}
+  }
+
+  _savePendingTransfer(pending) {
+    this.state.pendingTransfer = pending || null;
+    try {
+      if (pending) {
+        fs.mkdirSync(path.dirname(PENDING_FILE), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(PENDING_FILE, JSON.stringify(pending, null, 2), { mode: 0o600 });
+      } else if (fs.existsSync(PENDING_FILE)) {
+        fs.unlinkSync(PENDING_FILE);
+      }
+    } catch (e) {}
+  }
+
+  discardPendingTransfer(cleanTemp = false) {
+    if (this.state.active) return { ok: false, message: 'A rip is currently active.' };
+    const p = this.state.pendingTransfer;
+    let stats = { removed: 0, freedBytes: 0 };
+    if (cleanTemp && p && p.tempDir) {
+      stats = cleanTempDir(p.tempDir);
+    }
+    this._savePendingTransfer(null);
+    this.state.done = false;
+    this._refreshTempStats();
+    this._emitState(true);
+    return { ok: true, removed: stats.removed, freedBytes: stats.freedBytes, state: this.getState() };
+  }
+
+  _refreshTempStats(dirOverride = '') {
+    const dir = dirOverride || this.state.lastTempDir || (this.state.pendingTransfer && this.state.pendingTransfer.tempDir) || '';
+    this.state.lastTempDir = dir;
+    const stats = getTempDirStats(dir);
+    this.state.tempFileCount = stats.count;
+    this.state.tempSizeBytes = stats.bytes;
+  }
+
+  cleanLastTempDir() {
+    if (this.state.active) return { ok: false, message: 'Cannot clean temp files while a rip is active.' };
+    const dir = this.state.lastTempDir || (this.state.pendingTransfer && this.state.pendingTransfer.tempDir) || '';
+    if (!dir) return { ok: false, message: 'No temp directory recorded.' };
+    const res = cleanTempDir(dir);
+    if (this.state.pendingTransfer && this.state.pendingTransfer.tempDir === dir) {
+      this._savePendingTransfer(null);
+    }
+    this._refreshTempStats(dir);
+    this._log(`✓ Cleaned ${res.removed} temp file(s) from ${dir}`);
+    this._emitState(true);
+    return { ok: true, removed: res.removed, freedBytes: res.freedBytes, state: this.getState() };
+  }
+
+  async retryPendingTransfer(opts = {}) {
+    if (this.state.active) return { ok: false, message: 'A rip is already running.' };
+    this._loadPendingTransfer();
+    const pending = this.state.pendingTransfer;
+    if (!pending || !Array.isArray(pending.files) || pending.files.length === 0) {
+      return { ok: false, message: 'No pending rip files found to transfer.' };
+    }
+
+    let destDir = pending.destDir;
+    if (pending.mode === 'movie' && opts.movieLib && pending.subPath) {
+      destDir = path.join(String(opts.movieLib).trim(), pending.subPath);
+    } else if (pending.mode === 'tv' && opts.tvLib && pending.subPath) {
+      destDir = path.join(String(opts.tvLib).trim(), pending.subPath);
+    }
+
+    this.cancelled = false;
+    this.state.active = true;
+    this.state.done = false;
+    this.state.success = false;
+    this.state.stepEyebrow = 'Retrying Transfer';
+    this.state.stepTitle = `Moving ${pending.files.length} file${pending.files.length === 1 ? '' : 's'} to ${destDir}`;
+    this.state.pct = 80;
+    this._log(`Retrying transfer to ${destDir}...`);
+    this._emitState(true);
+
+    try {
+      const remaining = [];
+      for (let i = 0; i < pending.files.length; i++) {
+        const src = pending.files[i];
+        if (!fs.existsSync(src)) continue;
+        this._setProgress('Retrying Transfer', `Moving ${path.basename(src)}`, 80 + ((i + 1) / pending.files.length) * 18, true);
+        try {
+          await this._moveToLibrary(src, destDir);
+          this._log(`✓ Moved ${path.basename(src)} → ${destDir}`);
+        } catch (err) {
+          remaining.push(...pending.files.slice(i));
+          throw err;
+        }
+      }
+
+      if (pending.tempDir) cleanTempDir(pending.tempDir);
+      this._savePendingTransfer(null);
+      this.state.active = false;
+      this.state.done = true;
+      this.state.success = true;
+      this.state.pct = 100;
+      this.state.doneTitle = 'Transfer Complete';
+      this.state.doneSub = `${pending.summary || path.basename(pending.files[0])} → ${destDir}`;
+      this._emitState(true);
+      return { ok: true, state: this.getState() };
+    } catch (err) {
+      this._log(`✗ Retry failed: ${err.message}`);
+      this._savePendingTransfer(Object.assign({}, pending, { destDir, error: err.message }));
+      this.state.active = false;
+      this.state.done = true;
+      this.state.success = false;
+      this.state.doneTitle = 'Transfer Still Failed';
+      this.state.doneSub = err.message || 'Could not write to SMB share.';
+      this._emitState(true);
+      return { ok: false, message: err.message, state: this.getState() };
+    }
+  }
+
+  getState() {
+    return Object.assign({}, this.state, { logs: this.state.logs.slice() });
+  }
+
+  _emitState(force = false) {
+    const now = Date.now();
+    if (!force && (now - this.lastEmitAt) < 120) return;
+    this.lastEmitAt = now;
+    this.emit('state', this.getState());
+  }
+
+  _log(line) {
+    if (!line) return;
+    this.state.logs.push(line);
+    if (this.state.logs.length > 260) {
+      this.state.logs = this.state.logs.slice(-260);
+    }
+    this._emitState(true);
+  }
+
+  _setProgress(eyebrow, title, pct, force = false) {
+    if (eyebrow) this.state.stepEyebrow = eyebrow;
+    if (title) this.state.stepTitle = title;
+    if (typeof pct === 'number' && Number.isFinite(pct)) {
+      this.state.pct = Math.max(0, Math.min(100, pct));
+    }
+    this._emitState(force);
+  }
+
+  _killProcessTree(child) {
+    if (!child || !child.pid) return;
+    const pid = child.pid;
+    const send = (sig) => {
+      try { process.kill(-pid, sig); } catch (e) {
+        try { child.kill(sig); } catch (e2) {}
+      }
+    };
+    send('SIGTERM');
+
+    // Note: Snap's AppArmor profile (snap.makemkv.makemkvcon) denies signals from
+    // Electron's custom AppArmor profile (streaming-device-electron). Always invoke
+    // the privileged helper (which runs unconfined) to guarantee Snap makemkvcon dies.
+    const helper = resolveRipHelperPath();
+    const user = (() => { try { return os.userInfo().username; } catch (e) { return 'kiosk'; } })();
+    const escalate = () => {
+      if (child.exitCode === null) {
+        send('SIGKILL');
+      }
+      if (helper) {
+        runCmd('sudo', ['-n', helper, 'kill-rippers', user], 3000).catch(() => {});
+      }
+      const uid = typeof process.getuid === 'function' ? String(process.getuid()) : '';
+      if (uid) {
+        runCmd('pkill', ['-9', '-u', uid, '-x', 'makemkvcon'], 2000).catch(() => {});
+        runCmd('pkill', ['-9', '-u', uid, '-x', 'mmccextr'], 2000).catch(() => {});
+        runCmd('pkill', ['-9', '-u', uid, '-x', 'HandBrakeCLI'], 2000).catch(() => {});
+      }
+    };
+
+    const timer = setTimeout(escalate, 400);
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
+  async _cleanupStaleRippers() {
+    const helper = resolveRipHelperPath();
+    const user = (() => { try { return os.userInfo().username; } catch (e) { return 'kiosk'; } })();
+    const tasks = [];
+    if (helper) {
+      tasks.push(runCmd('sudo', ['-n', helper, 'kill-rippers', user], 3000));
+    }
+    const uid = typeof process.getuid === 'function' ? String(process.getuid()) : '';
+    if (uid) {
+      tasks.push(
+        runCmd('pkill', ['-9', '-u', uid, '-x', 'makemkvcon'], 2000),
+        runCmd('pkill', ['-9', '-u', uid, '-x', 'mmccextr'], 2000),
+        runCmd('pkill', ['-9', '-u', uid, '-x', 'HandBrakeCLI'], 2000)
+      );
+    }
+    await Promise.all(tasks);
+  }
+
+  _spawnTracked(bin, args, onLine) {
+    return new Promise((resolve) => {
+      if (this.cancelled) {
+        resolve({ ok: false, code: -1, cancelled: true });
+        return;
+      }
+      const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      this.proc = child;
+
+      let bufOut = '';
+      let bufErr = '';
+      const pump = (chunk, isErr) => {
+        const text = chunk.toString('utf8');
+        if (isErr) bufErr += text;
+        else bufOut += text;
+        const lines = (isErr ? bufErr : bufOut).split(/[\r\n]+/);
+        const rem = lines.pop() || '';
+        if (isErr) bufErr = rem;
+        else bufOut = rem;
+        lines.forEach((line) => {
+          const clean = line.trim();
+          if (clean && typeof onLine === 'function') onLine(clean);
+        });
+      };
+
+      child.stdout.on('data', d => pump(d, false));
+      child.stderr.on('data', d => pump(d, true));
+      child.on('error', (err) => {
+        this._log(`Error launching ${bin}: ${err.message}`);
+        resolve({ ok: false, code: -1, error: err.message });
+      });
+      child.on('close', (code) => {
+        if (this.proc === child) this.proc = null;
+        resolve({ ok: code === 0 && !this.cancelled, code, cancelled: this.cancelled });
+      });
+    });
+  }
+
+  async _moveToLibrary(src, destDir) {
+    try {
+      return await moveFileSafe(src, destDir);
+    } catch (err) {
+      if (err && (err.code === 'EACCES' || err.code === 'EPERM')) {
+        const helper = resolveRipHelperPath();
+        if (helper) {
+          this._log('Elevated helper fallback for library destination...');
+          const res = await runCmd('sudo', ['-n', helper, 'move-to-library', src, destDir], 120000);
+          if (res.ok) {
+            return path.join(destDir, path.basename(src));
+          }
+          throw new Error(`Permission denied writing to ${destDir}. (${res.stderr.trim() || 'Re-run install.sh to authorize rip-disc-helper.sh, or mount share with dir_mode=0777.'})`);
+        }
+        throw new Error(`Permission denied writing to ${destDir}. Mount the share with dir_mode=0777 or re-run install.sh to install rip-disc-helper.sh.`);
+      }
+      throw err;
+    }
+  }
+
+  async _ejectDisc() {
+    // Allow optical drive handle to settle after MakeMKV exits
+    await new Promise(r => setTimeout(r, 800));
+    const dev = ['/dev/sr0', '/dev/cdrom', '/dev/dvd'].find(d => {
+      try { return fs.existsSync(d); } catch (e) { return false; }
+    }) || '/dev/sr0';
+
+    await runCmd('udisksctl', ['unmount', '--no-user-interaction', '-b', dev], 3000);
+    await runCmd('eject', ['-i', 'off', dev], 3000);
+    let res = await runCmd('eject', [dev], 6000);
+    if (!res.ok) res = await runCmd('eject', ['/dev/cdrom'], 6000);
+    if (!res.ok) res = await runCmd('eject', [], 6000);
+    if (!res.ok) {
+      const helper = resolveRipHelperPath();
+      if (helper) {
+        res = await runCmd('sudo', ['-n', helper, 'eject-disc'], 8000);
+      }
+    }
+    this._log(res.ok ? '✓ Disc ejected' : `! Could not eject disc automatically (${(res.stderr || '').trim() || 'drive busy/permission'})`);
+  }
+
+  async _probeDurationMin(ffprobeBin, filepath) {
+    if (!ffprobeBin) return null;
+    const res = await runCmd(ffprobeBin, [
+      '-v', 'error',
+      '-show_entries', 'format=duration',
+      '-of', 'default=noprint_wrappers=1:nokey=1',
+      filepath
+    ], 6000);
+    if (!res.ok) return null;
+    const secs = parseFloat(res.stdout.trim());
+    return Number.isFinite(secs) && secs > 0 ? secs / 60 : null;
+  }
+
+  async _probeVideoHeight(ffprobeBin, filepath) {
+    if (!ffprobeBin) return null;
+    const res = await runCmd(ffprobeBin, [
+      '-v', 'error',
+      '-select_streams', 'v:0',
+      '-show_entries', 'stream=height',
+      '-of', 'default=noprint_wrappers=1:nokey=1',
+      filepath
+    ], 6000);
+    if (!res.ok) return null;
+    const h = parseInt(res.stdout.trim(), 10);
+    return Number.isFinite(h) && h > 0 ? h : null;
+  }
+
+  async detectHardwareProfile(handbrakeBin = null) {
+    const hb = handbrakeBin || await whichBin(['HandBrakeCLI']);
+    let hasNvidiaDev = false;
+    let hasDriRender = false;
+    try { hasNvidiaDev = fs.existsSync('/dev/nvidia0'); } catch (e) {}
+    try { hasDriRender = fs.existsSync('/dev/dri/renderD128'); } catch (e) {}
+
+    let gpuNames = [];
+    const lspciRes = await runCmd('lspci', [], 3000);
+    if (lspciRes.ok && lspciRes.stdout) {
+      gpuNames = lspciRes.stdout.split('\n')
+        .filter(l => /VGA|3D|Display/i.test(l))
+        .map(l => l.replace(/^[^:]+:\s*[^:]+:\s*/, '').replace(/\(rev [^)]+\)/i, '').trim())
+        .filter(Boolean);
+    }
+    const hasIntelGpu = gpuNames.some(g => /Intel/i.test(g));
+    const hasAmdGpu = gpuNames.some(g => /AMD|ATI|Radeon/i.test(g));
+    const hasNvidiaGpu = hasNvidiaDev || gpuNames.some(g => /NVIDIA/i.test(g));
+
+    let supported = '';
+    if (hb) {
+      const helpRes = await runCmd(hb, ['--help'], 4000);
+      supported = `${helpRes.stdout || ''}\n${helpRes.stderr || ''}`;
+    }
+    const hasEnc = (name) => new RegExp(`\\b${name}\\b`).test(supported);
+
+    let vendor = 'cpu';
+    let label = 'CPU Software';
+    let gpuName = gpuNames[0] || '';
+    let enc4k = 'x265_10bit';
+    let encHd = 'x264';
+
+    if (hasNvidiaDev && (hasEnc('nvenc_h265_10bit') || hasEnc('nvenc_h264'))) {
+      vendor = 'nvidia';
+      label = 'NVIDIA NVENC';
+      gpuName = gpuNames.find(g => /NVIDIA/i.test(g)) || 'NVIDIA GPU';
+      enc4k = hasEnc('nvenc_h265_10bit') ? 'nvenc_h265_10bit' : (hasEnc('nvenc_h265') ? 'nvenc_h265' : 'x265_10bit');
+      encHd = hasEnc('nvenc_h264') ? 'nvenc_h264' : 'x264';
+    } else if (hasDriRender && hasIntelGpu && (hasEnc('qsv_h265_10bit') || hasEnc('qsv_h264'))) {
+      vendor = 'intel';
+      label = 'Intel Quick Sync';
+      gpuName = gpuNames.find(g => /Intel/i.test(g)) || 'Intel GPU';
+      enc4k = hasEnc('qsv_h265_10bit') ? 'qsv_h265_10bit' : (hasEnc('qsv_h265') ? 'qsv_h265' : 'x265_10bit');
+      encHd = hasEnc('qsv_h264') ? 'qsv_h264' : 'x264';
+    } else if (hasDriRender && hasAmdGpu && (hasEnc('vce_h265_10bit') || hasEnc('vce_h264') || hasEnc('vaapi_h265') || hasEnc('vaapi_h264'))) {
+      vendor = 'amd';
+      label = hasEnc('vce_h264') ? 'AMD VCE' : 'AMD VA-API';
+      gpuName = gpuNames.find(g => /AMD|ATI|Radeon/i.test(g)) || 'AMD GPU';
+      enc4k = hasEnc('vce_h265_10bit') ? 'vce_h265_10bit' : (hasEnc('vaapi_h265') ? 'vaapi_h265' : 'x265_10bit');
+      encHd = hasEnc('vce_h264') ? 'vce_h264' : (hasEnc('vaapi_h264') ? 'vaapi_h264' : 'x264');
+    }
+
+    return {
+      vendor,
+      label,
+      gpuName,
+      hasGpu: vendor !== 'cpu',
+      hasNvidiaGpu,
+      hasIntelGpu,
+      hasAmdGpu,
+      enc4k,
+      encHd
+    };
+  }
+
+  _buildHandBrakeArgs(inputFile, outFile, { isUhd = false, encoder = null } = {}) {
+    const isHw = Boolean(encoder && /^(nvenc|qsv|vce|vaapi)_/.test(encoder));
+    if (isUhd) {
+      const enc = encoder || 'x265_10bit';
+      const quality = isHw ? '22' : '20';
+      return [
+        '-i', inputFile,
+        '-o', outFile,
+        '-f', 'av_mkv',
+        '--preset', 'H.265 MKV 2160p60 4K',
+        '-e', enc,
+        '-q', quality,
+        '--all-subtitles',
+        '--all-audio',
+        '--aencoder', 'copy',
+        '--audio-copy-mask', 'aac,ac3,eac3,truehd,dts,dtshd,mp2,mp3,flac,opus',
+        '--audio-fallback', 'ac3'
+      ];
+    }
+    const args = [
+      '-i', inputFile,
+      '-o', outFile,
+      '--all-subtitles',
+      '--audio', '1,1,2,3,4,5,6,7,8,9,10,11'
+    ];
+    if (encoder && isHw) {
+      args.push('-e', encoder, '-q', '20');
+    }
+    return args;
+  }
+
+  async _runHandBrakeWithFallback(handbrakeBin, inputFile, outFile, { isUhd, hwProfile, hwAccel, onProgress }) {
+    const useHw = hwAccel !== 'cpu' && hwProfile && hwProfile.hasGpu;
+    const primaryEnc = useHw ? (isUhd ? hwProfile.enc4k : hwProfile.encHd) : (isUhd ? 'x265_10bit' : 'x264');
+    const isHwEnc = /^(nvenc|qsv|vce|vaapi)_/.test(primaryEnc);
+
+    let res = await this._spawnTracked(handbrakeBin, this._buildHandBrakeArgs(inputFile, outFile, {
+      isUhd,
+      encoder: primaryEnc
+    }), onProgress);
+
+    if (!res.ok && !res.cancelled && isHwEnc) {
+      const fallbackEnc = isUhd ? 'x265_10bit' : 'x264';
+      this._log(`! Hardware encoder (${primaryEnc}) failed — automatically falling back to CPU (${fallbackEnc})...`);
+      try { if (fs.existsSync(outFile)) fs.unlinkSync(outFile); } catch (e) {}
+      res = await this._spawnTracked(handbrakeBin, this._buildHandBrakeArgs(inputFile, outFile, {
+        isUhd,
+        encoder: fallbackEnc
+      }), onProgress);
+    }
+    return res;
+  }
+
+  cancel() {
+    if (!this.state.active) return { ok: false };
+    this.cancelled = true;
+    if (this.proc) {
+      this._killProcessTree(this.proc);
+    }
+    this._log('! Rip cancelled by user.');
+    return { ok: true };
+  }
+
+  clearDone() {
+    if (this.state.active) return { ok: false };
+    this.state.done = false;
+    this.state.doneTitle = '';
+    this.state.doneSub = '';
+    this._emitState(true);
+    return { ok: true };
+  }
+
+  async start(payload = {}) {
+    if (this.state.active) {
+      return { ok: false, message: 'A disc rip is already running in the background.' };
+    }
+
+    const [makemkv, handbrake, ffprobe] = await Promise.all([
+      whichBin(['makemkvcon', 'makemkv.makemkvcon']),
+      whichBin(['HandBrakeCLI']),
+      whichBin(['ffprobe'])
+    ]);
+    if (!makemkv || !handbrake) {
+      return { ok: false, message: 'MakeMKV and HandBrakeCLI must be installed first.' };
+    }
+
+    const mode = payload.mode === 'tv' ? 'tv' : 'movie';
+    await this._cleanupStaleRippers();
+    this.cancelled = false;
+    this.state = {
+      active: true,
+      done: false,
+      success: false,
+      mode,
+      stepEyebrow: 'Starting',
+      stepTitle: 'Starting',
+      pct: 1,
+      doneTitle: '',
+      doneSub: '',
+      logs: [],
+      pendingTransfer: this.state.pendingTransfer,
+      lastTempDir: String(payload.tempDir || '').trim(),
+      tempFileCount: 0,
+      tempSizeBytes: 0
+    };
+    this._emitState(true);
+
+    // Run asynchronously in the background so IPC returns immediately
+    if (mode === 'movie') {
+      this._runMoviePipeline(payload, { makemkv, handbrake, ffprobe }).catch(() => {});
+    } else {
+      this._runTvPipeline(payload, { makemkv, handbrake, ffprobe }).catch(() => {});
+    }
+
+    return { ok: true, state: this.getState() };
+  }
+
+  async scanDiscTitles(opts = {}) {
+    if (this.state.active) {
+      return { ok: false, message: 'Cannot scan while a rip is active.' };
+    }
+    const makemkv = await whichBin(['makemkvcon', 'makemkv.makemkvcon']);
+    if (!makemkv) {
+      return { ok: false, message: 'MakeMKV is not installed.' };
+    }
+
+    // Clear any orphaned makemkvcon left over from a prior restart/crash that could lock /dev/sr0
+    await this._cleanupStaleRippers();
+
+    const minLength = Number.isFinite(Number(opts.minLength)) ? Math.max(0, parseInt(opts.minLength, 10)) : 300;
+    const args = ['-r'];
+    if (minLength > 0) args.push(`--minlength=${minLength}`);
+    args.push('info', 'disc:0');
+
+    const res = await new Promise((resolve) => {
+      const child = spawn(makemkv, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        this._killProcessTree(child);
+      }, 60000);
+      child.stdout.on('data', d => { stdout += d.toString('utf8'); });
+      child.stderr.on('data', d => { stderr += d.toString('utf8'); });
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        resolve({ ok: false, timedOut: false, stdout, stderr: err.message });
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ ok: code === 0 && !timedOut, timedOut, stdout, stderr });
+      });
+    });
+
+    if (res.timedOut) {
+      return { ok: false, message: 'Timed out scanning disc (drive busy or unreadable). Try Rescan.' };
+    }
+    if (!res.ok && !res.stdout) {
+      return { ok: false, message: (res.stderr || 'Failed to scan disc with MakeMKV.').trim() };
+    }
+
+    const titlesMap = new Map();
+    const ensure = (id) => {
+      if (!titlesMap.has(id)) {
+        titlesMap.set(id, {
+          id,
+          name: '',
+          chapters: 0,
+          duration: '',
+          durationSec: 0,
+          durationMin: 0,
+          sizeText: '',
+          sizeBytes: 0,
+          sourceFile: '',
+          outputFile: '',
+          resolution: '',
+          codec: ''
+        });
+      }
+      return titlesMap.get(id);
+    };
+
+    const parseDurSec = (str) => {
+      const m = String(str || '').match(/^(\d+):(\d{2}):(\d{2})$/);
+      if (!m) return 0;
+      return parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10);
+    };
+
+    let discName = '';
+    for (const rawLine of res.stdout.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line.startsWith('CINFO:2,0,')) {
+        const m = line.match(/^CINFO:2,0,"(.*)"$/);
+        if (m) discName = m[1];
+      } else if (line.startsWith('TINFO:')) {
+        const m = line.match(/^TINFO:(\d+),(\d+),\d+,"(.*)"$/);
+        if (!m) continue;
+        const t = ensure(parseInt(m[1], 10));
+        const code = parseInt(m[2], 10);
+        const val = m[3];
+        if (code === 2) t.name = val;
+        else if (code === 8) t.chapters = parseInt(val, 10) || 0;
+        else if (code === 9) {
+          t.duration = val;
+          t.durationSec = parseDurSec(val);
+          t.durationMin = t.durationSec / 60;
+        } else if (code === 10) t.sizeText = val;
+        else if (code === 11) t.sizeBytes = parseInt(val, 10) || 0;
+        else if (code === 16) t.sourceFile = val;
+        else if (code === 27) t.outputFile = val;
+      } else if (line.startsWith('SINFO:')) {
+        const m = line.match(/^SINFO:(\d+),(\d+),(\d+),\d+,"(.*)"$/);
+        if (!m) continue;
+        const streamIdx = parseInt(m[2], 10);
+        if (streamIdx !== 0) continue;
+        const t = ensure(parseInt(m[1], 10));
+        const code = parseInt(m[3], 10);
+        const val = m[4];
+        if (code === 19) t.resolution = val;
+        else if (code === 6) t.codec = val;
+      }
+    }
+
+    const titles = Array.from(titlesMap.values())
+      .filter(t => t.durationSec > 0 || t.sizeBytes > 0)
+      .sort((a, b) => a.id - b.id);
+
+    let recommendedMainId = null;
+    if (titles.length > 0) {
+      const best = titles.slice().sort((a, b) => (b.sizeBytes - a.sizeBytes) || (b.durationSec - a.durationSec))[0];
+      recommendedMainId = best.id;
+    }
+
+    return {
+      ok: true,
+      discName,
+      minLength,
+      recommendedMainId,
+      titles
+    };
+  }
+
+  async _runMoviePipeline(opts, tools) {
+    const startMs = Date.now();
+    try {
+      const movie = String(opts.movie || '').trim();
+      const year = String(opts.year || '').trim();
+      const movieFormat = opts.format === 'u' ? 'u' : (opts.format === 'd' ? 'd' : 'b');
+      const uhdMode = opts.uhdMode === 'remux' ? 'remux' : 'encode';
+      const hwAccel = opts.hwAccel === 'cpu' ? 'cpu' : 'auto';
+      const tempDir = String(opts.tempDir || '').trim();
+      const movieLib = String(opts.movieLib || '').trim();
+      if (!movie || !year || !tempDir || !movieLib) {
+        throw new Error('Missing movie title, year, or directory paths.');
+      }
+
+      const quality = movieFormat === 'u' ? '- 2160p' : (movieFormat === 'b' ? '- 1080p' : '- 480p');
+      const formatted = `${movie} ${year} ${quality}`.replace(/\s+/g, ' ').trim().toLowerCase().replace(/_/g, ' ');
+      const outFile = path.join(tempDir, `${formatted}.mkv`);
+      const yearDir = path.join(movieLib, year);
+
+      fs.mkdirSync(tempDir, { recursive: true });
+
+      const selectedIds = Array.isArray(opts.selectedTitleIds)
+        ? opts.selectedTitleIds.map(n => parseInt(n, 10)).filter(n => Number.isFinite(n) && n >= 0)
+        : [];
+      const targetTitle = selectedIds.length > 0 ? String(selectedIds[0]) : 'all';
+      const scanMinLen = Number.isFinite(Number(opts.scanMinLength)) ? Math.max(0, parseInt(opts.scanMinLength, 10)) : 300;
+      const movieMkvArgs = ['-r', '--progress=-same'];
+      if (scanMinLen > 0) movieMkvArgs.push(`--minlength=${scanMinLen}`);
+      movieMkvArgs.push('mkv', 'disc:0', targetTitle, tempDir);
+
+      this._setProgress('Step 1 of 5', 'Reading Disc', 2, true);
+      this._log(`MakeMKV (title: ${targetTitle}) -> ${tempDir}`);
+      let lastMkvErr = '';
+      const mkvRes = await this._spawnTracked(tools.makemkv, movieMkvArgs, (line) => {
+        if (line.startsWith('PRGV:')) {
+          const p = line.slice(5).split(',').map(Number);
+          if (p.length >= 3 && p[2] > 0) {
+            this._setProgress('Step 1 of 5', 'Reading Disc', (p[1] / p[2]) * 45);
+          }
+        } else if (line.startsWith('MSG:')) {
+          const m = line.match(/"([^"]+)"/);
+          if (m) {
+            this._log(m[1]);
+            if (/error|failed|corrupt|hash|key|expired|unreadable|unable|too old/i.test(m[1])) {
+              lastMkvErr = m[1];
+            }
+          }
+        }
+      });
+      if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : (lastMkvErr || 'MakeMKV extraction failed.'));
+
+      this._setProgress('Step 2 of 5', 'Selecting Feature', 48, true);
+      const mkvs = fs.readdirSync(tempDir)
+        .filter(f => f.toLowerCase().endsWith('.mkv'))
+        .map(f => ({ name: f, full: path.join(tempDir, f), size: fs.statSync(path.join(tempDir, f)).size }))
+        .sort((a, b) => b.size - a.size);
+      if (mkvs.length === 0) {
+        throw new Error(lastMkvErr ? `No MKV tracks saved: ${lastMkvErr}` : 'No MKV tracks found after MakeMKV extraction.');
+      }
+      const mainFile = mkvs[0].full;
+      this._log(`Keeping ${mkvs[0].name} (${(mkvs[0].size / 1e9).toFixed(2)} GB)`);
+      for (let i = 1; i < mkvs.length; i++) {
+        try { fs.unlinkSync(mkvs[i].full); } catch (e) {}
+      }
+
+      this._setProgress('Step 3 of 5', 'Ejecting Disc', 50, true);
+      await this._ejectDisc();
+
+      const probedHeight = await this._probeVideoHeight(tools.ffprobe, mainFile);
+      const isUhd = movieFormat === 'u' || (probedHeight !== null && probedHeight >= 1600);
+
+      if (isUhd && uhdMode === 'remux') {
+        this._setProgress('Step 4 of 5', 'Remuxing', 92, true);
+        this._log(`4K UHD Remux mode: skipping re-encode to preserve untouched 2160p HDR/Dolby Vision + Atmos.`);
+        if (mainFile !== outFile) {
+          fs.renameSync(mainFile, outFile);
+        }
+      } else {
+        const hwProfile = hwAccel === 'cpu' ? null : await this.detectHardwareProfile(tools.handbrake);
+        const activeEnc = (hwProfile && hwProfile.hasGpu)
+          ? (isUhd ? hwProfile.enc4k : hwProfile.encHd)
+          : (isUhd ? 'x265_10bit' : 'x264');
+        const hbTitle = 'Transcoding';
+        this._setProgress('Step 4 of 5', hbTitle, 52, true);
+        this._log(`Encoder: ${activeEnc}${hwProfile && hwProfile.hasGpu ? ` (${hwProfile.label})` : ' (CPU)'}${isUhd ? ` • 4K UHD ${probedHeight || 2160}p HDR10` : ''}`);
+        const hbRes = await this._runHandBrakeWithFallback(tools.handbrake, mainFile, outFile, {
+          isUhd,
+          hwProfile,
+          hwAccel,
+          onProgress: (line) => {
+            const m = line.match(/,\s*(\d+(?:\.\d+)?)\s*%/);
+            if (m) {
+              this._setProgress('Step 4 of 5', hbTitle, 50 + parseFloat(m[1]) * 0.45);
+            } else if (/Encoding:|Encode done|error/i.test(line)) {
+              this._log(line);
+            }
+          }
+        });
+        if (!hbRes.ok) throw new Error(hbRes.cancelled ? 'Rip cancelled.' : 'HandBrakeCLI transcoding failed.');
+      }
+
+      this._setProgress('Step 5 of 5', 'Saving to Library', 97, true);
+      try {
+        await this._moveToLibrary(outFile, yearDir);
+      } catch (moveErr) {
+        this._savePendingTransfer({
+          mode: 'movie',
+          tempDir,
+          destDir: yearDir,
+          subPath: year,
+          files: [outFile],
+          summary: `${formatted}.mkv`,
+          error: moveErr.message,
+          savedAt: new Date().toISOString()
+        });
+        throw moveErr;
+      }
+      this._savePendingTransfer(null);
+      cleanTempDir(tempDir);
+      const mins = ((Date.now() - startMs) / 60000).toFixed(1);
+
+      this.state.active = false;
+      this.state.done = true;
+      this.state.success = true;
+      this.state.pct = 100;
+      this.state.doneTitle = 'Movie Ready';
+      this.state.doneSub = `${formatted}.mkv (${mins} min) → ${yearDir}`;
+      this._emitState(true);
+    } catch (err) {
+      this._log(`✗ ${err.message}`);
+      this.state.active = false;
+      this.state.done = true;
+      this.state.success = false;
+      this.state.doneTitle = 'Movie Rip Failed';
+      this.state.doneSub = err.message || 'Unknown error';
+      this._refreshTempStats(opts.tempDir);
+      this._emitState(true);
+    }
+  }
+
+  async _runTvPipeline(opts, tools) {
+    const startMs = Date.now();
+    try {
+      const show = String(opts.show || '').trim();
+      const seasonNum = parseInt(opts.season, 10);
+      let epNum = parseInt(opts.startEp, 10) || 1;
+      const startEp = epNum;
+      const tvFilter = String(opts.tvFilter || '1');
+      const tempDir = String(opts.tempDir || '').trim();
+      const tvLib = String(opts.tvLib || '').trim();
+      if (!show || !Number.isFinite(seasonNum) || !tempDir || !tvLib) {
+        throw new Error('Missing show name, season, or directory paths.');
+      }
+
+      const seasonFolder = path.join(tvLib, show, `Season ${seasonNum}`);
+      const sPad = String(seasonNum).padStart(2, '0');
+      const minMin = tvFilter === '1' ? 15 : (tvFilter === '2' ? 35 : 0);
+      const maxMin = tvFilter === '1' ? 35 : (tvFilter === '2' ? 65 : 0);
+
+      fs.mkdirSync(tempDir, { recursive: true });
+
+      const selectedIds = Array.isArray(opts.selectedTitleIds)
+        ? opts.selectedTitleIds.map(n => parseInt(n, 10)).filter(n => Number.isFinite(n) && n >= 0)
+        : [];
+      const scanMinLen = Number.isFinite(Number(opts.scanMinLength))
+        ? Math.max(0, parseInt(opts.scanMinLength, 10))
+        : (tvFilter !== '3' ? 300 : 0);
+
+      if (selectedIds.length > 0) {
+        for (let tIdx = 0; tIdx < selectedIds.length; tIdx++) {
+          if (this.cancelled) throw new Error('Rip cancelled.');
+          const tid = String(selectedIds[tIdx]);
+          const basePct = (tIdx / selectedIds.length) * 40;
+          const spanPct = 40 / selectedIds.length;
+          const tvMkvArgs = ['-r', '--progress=-same'];
+          if (scanMinLen > 0) tvMkvArgs.push(`--minlength=${scanMinLen}`);
+          tvMkvArgs.push('mkv', 'disc:0', tid, tempDir);
+          this._setProgress(`Step 1 of 4 • Track ${tIdx + 1}/${selectedIds.length}`, 'Reading Disc', Math.max(2, basePct), true);
+          this._log(`MakeMKV (Title #${tid}) -> ${tempDir}`);
+          const mkvRes = await this._spawnTracked(tools.makemkv, tvMkvArgs, (line) => {
+            if (line.startsWith('PRGV:')) {
+              const p = line.slice(5).split(',').map(Number);
+              if (p.length >= 3 && p[2] > 0) {
+                this._setProgress(`Step 1 of 4 • Track ${tIdx + 1}/${selectedIds.length}`, 'Reading Disc', basePct + (p[1] / p[2]) * spanPct);
+              }
+            } else if (line.startsWith('MSG:')) {
+              const m = line.match(/"([^"]+)"/);
+              if (m) this._log(m[1]);
+            }
+          });
+          if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : `MakeMKV extraction failed on Title #${tid}.`);
+        }
+      } else {
+        this._setProgress('Step 1 of 4', 'Reading Disc', 2, true);
+        const tvMkvArgs = ['-r', '--progress=-same'];
+        if (tvFilter !== '3') tvMkvArgs.push('--minlength=300');
+        tvMkvArgs.push('mkv', 'disc:0', 'all', tempDir);
+        const mkvRes = await this._spawnTracked(tools.makemkv, tvMkvArgs, (line) => {
+          if (line.startsWith('PRGV:')) {
+            const p = line.slice(5).split(',').map(Number);
+            if (p.length >= 3 && p[2] > 0) {
+              this._setProgress('Step 1 of 4', 'Reading Disc', (p[1] / p[2]) * 40);
+            }
+          } else if (line.startsWith('MSG:')) {
+            const m = line.match(/"([^"]+)"/);
+            if (m) this._log(m[1]);
+          }
+        });
+        if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : 'MakeMKV extraction failed.');
+      }
+
+      this._setProgress('Step 2 of 4', 'Ejecting Disc', 42, true);
+      await this._ejectDisc();
+
+      const mkvFiles = fs.readdirSync(tempDir)
+        .filter(f => f.toLowerCase().endsWith('.mkv'))
+        .sort()
+        .map(f => path.join(tempDir, f));
+
+      const matched = [];
+      let skipped = 0;
+      for (const f of mkvFiles) {
+        const dur = await this._probeDurationMin(tools.ffprobe, f);
+        if (selectedIds.length === 0 && minMin > 0 && dur !== null && (dur < minMin || dur > maxMin)) {
+          this._log(`Skipping ${path.basename(f)} (${dur.toFixed(1)}m)`);
+          skipped++;
+        } else {
+          matched.push({ file: f, dur });
+        }
+      }
+
+      const uhdMode = opts.uhdMode === 'remux' ? 'remux' : 'encode';
+      const hwAccel = opts.hwAccel === 'cpu' ? 'cpu' : 'auto';
+      const hwProfile = hwAccel === 'cpu' ? null : await this.detectHardwareProfile(tools.handbrake);
+      let processed = 0;
+      for (let i = 0; i < matched.length; i++) {
+        if (this.cancelled) throw new Error('Rip cancelled.');
+        const item = matched[i];
+        const ePad = String(epNum).padStart(2, '0');
+        const outName = `${show} - S${sPad}E${ePad}.mkv`;
+        const outFile = path.join(tempDir, outName);
+        const basePct = 45 + (i / Math.max(1, matched.length)) * 50;
+        const spanPct = 50 / Math.max(1, matched.length);
+        const epHeight = await this._probeVideoHeight(tools.ffprobe, item.file);
+        const isUhdEp = epHeight !== null && epHeight >= 1600;
+
+        if (isUhdEp && uhdMode === 'remux') {
+          this._log(`4K UHD Remux ${outName} (${epHeight}p, lossless)...`);
+          this._setProgress(`Step 3 of 4 • Episode ${i + 1}/${matched.length}`, 'Remuxing', basePct + spanPct * 0.85, true);
+          if (item.file !== outFile) fs.renameSync(item.file, outFile);
+        } else {
+          const activeEnc = (hwProfile && hwProfile.hasGpu)
+            ? (isUhdEp ? hwProfile.enc4k : hwProfile.encHd)
+            : (isUhdEp ? 'x265_10bit' : 'x264');
+          this._log(`Encoding ${outName} (${activeEnc})...`);
+          const hbRes = await this._runHandBrakeWithFallback(tools.handbrake, item.file, outFile, {
+            isUhd: isUhdEp,
+            hwProfile,
+            hwAccel,
+            onProgress: (line) => {
+              const m = line.match(/,\s*(\d+(?:\.\d+)?)\s*%/);
+              if (m) {
+                this._setProgress(`Step 3 of 4 • Episode ${i + 1}/${matched.length}`, 'Transcoding', basePct + (parseFloat(m[1]) / 100) * spanPct);
+              }
+            }
+          });
+          if (!hbRes.ok) throw new Error(hbRes.cancelled ? 'Rip cancelled.' : `HandBrakeCLI failed on ${outName}.`);
+        }
+
+        try {
+          await this._moveToLibrary(outFile, seasonFolder);
+        } catch (moveErr) {
+          const pendingFiles = fs.readdirSync(tempDir)
+            .filter(f => f.toLowerCase().endsWith('.mkv') && f.startsWith(`${show} - S${sPad}`))
+            .sort()
+            .map(f => path.join(tempDir, f));
+          if (!pendingFiles.includes(outFile) && fs.existsSync(outFile)) pendingFiles.push(outFile);
+          this._savePendingTransfer({
+            mode: 'tv',
+            tempDir,
+            destDir: seasonFolder,
+            subPath: path.join(show, `Season ${seasonNum}`),
+            files: pendingFiles,
+            summary: `${show} — ${outName}`,
+            error: moveErr.message,
+            savedAt: new Date().toISOString()
+          });
+          throw moveErr;
+        }
+        epNum++;
+        processed++;
+      }
+
+      this._setProgress('Step 4 of 4', 'Cleaning Up', 98, true);
+      if (processed > 0) {
+        this._savePendingTransfer(null);
+        cleanTempDir(tempDir);
+      }
+      const mins = ((Date.now() - startMs) / 60000).toFixed(1);
+      const sStr = `S${sPad}E${String(startEp).padStart(2, '0')}`;
+      const rangeStr = processed > 1 ? `${sStr}–E${String(epNum - 1).padStart(2, '0')}` : (processed === 1 ? sStr : '0 episodes');
+
+      this.state.active = false;
+      this.state.done = true;
+      this.state.success = processed > 0;
+      this.state.pct = 100;
+      this.state.doneTitle = processed > 0 ? 'Episodes Ready' : 'No Matching Tracks';
+      this.state.doneSub = `${show} • ${rangeStr} (${processed} encoded, ${skipped} skipped • ${mins} min)`;
+      this._emitState(true);
+    } catch (err) {
+      this._log(`✗ ${err.message}`);
+      this.state.active = false;
+      this.state.done = true;
+      this.state.success = false;
+      this.state.doneTitle = 'TV Rip Failed';
+      this.state.doneSub = err.message || 'Unknown error';
+      this._refreshTempStats(opts.tempDir);
+      this._emitState(true);
+    }
+  }
+}
+
+module.exports = { RipJobRunner };
