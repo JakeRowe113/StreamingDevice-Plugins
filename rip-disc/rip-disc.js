@@ -1570,7 +1570,7 @@
         }
     };
 
-    // === BACKGROUND MUSIC (OPTIONAL, EMPTY BY DEFAULT) ===
+    // === BACKGROUND MUSIC (BUNDLED DEFAULT + OPTIONAL USER OVERRIDE) ===
     const BGM_DIR = path.join(os.homedir(), '.config', 'streaming-device', 'music');
     const BGM_CANDIDATES = ['ripdisc.mp3', 'ripdisc.ogg', 'ripdisc.wav', 'ripdisc.m4a', 'ripdisc.flac'];
     let bgmAudio = null;
@@ -1585,6 +1585,10 @@
                 const hit = entries.find(e => e.toLowerCase() === cand);
                 if (hit) return path.join(BGM_DIR, hit);
             }
+        } catch (e) {}
+        try {
+            const bundled = path.join(__dirname, 'ripdisc.ogg');
+            if (fs.existsSync(bundled)) return bundled;
         } catch (e) {}
         return '';
     }
