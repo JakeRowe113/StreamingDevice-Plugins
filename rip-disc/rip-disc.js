@@ -883,8 +883,31 @@
         if (eyebrow) eyebrow.textContent = isSuccess ? 'Finished' : 'Rip Stopped';
         if (titleEl) titleEl.textContent = title;
         if (subEl) subEl.textContent = subtitle || '';
+        const doneLogBtn = document.getElementById('btn-done-logs');
+        const doneLogBox = document.getElementById('done-log-box');
+        if (doneLogBtn) {
+            doneLogBtn.style.display = (!isSuccess && logLines.length > 0) ? 'inline-flex' : 'none';
+            doneLogBtn.textContent = 'Show Logs';
+        }
+        if (doneLogBox) {
+            doneLogBox.style.display = 'none';
+            doneLogBox.textContent = logLines.join('\n');
+        }
         window.goStep('step-done');
     }
+
+    window.toggleDoneLogs = function () {
+        const box = document.getElementById('done-log-box');
+        const btn = document.getElementById('btn-done-logs');
+        if (!box || !btn) return;
+        const show = box.style.display === 'none';
+        box.style.display = show ? 'block' : 'none';
+        if (show) {
+            box.textContent = logLines.join('\n');
+            box.scrollTop = box.scrollHeight;
+        }
+        btn.textContent = show ? 'Hide Logs' : 'Show Logs';
+    };
 
     function setBusy(busy) {
         ['rip-btn-eject', 'rip-btn-settings', 'rip-btn-temp', 'btn-install-all-tools', 'btn-install-makemkv', 'btn-install-handbrake'].forEach(id => {
