@@ -1695,6 +1695,24 @@
                         <button class="btn primary" style="padding: 8px 18px;" onclick="saveRipPaths()">Save Paths</button>
                     </div>
                 </div>
+
+                <!-- RIP LOGS -->
+                <div class="s-card">
+                    <div class="s-row">
+                        <div style="min-width: 0;">
+                            <h3>Rip Logs</h3>
+                            <div class="s-sub" id="rip-logs-dir-sub" style="word-break: break-all;">Saved automatically for the last 30 rips</div>
+                        </div>
+                        <button class="btn" style="padding: 7px 12px; font-size: 0.8rem; flex-shrink: 0;" onclick="loadRipLogs()">Refresh</button>
+                    </div>
+                    <div class="s-row" style="gap: 8px;">
+                        <select id="rip-log-select" onchange="viewSelectedRipLog(true)" style="flex: 1; min-width: 200px; background: #14141a; color: #f4f4f5; border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; font-size: 0.82rem; font-family: monospace;">
+                            <option value="">No saved logs yet</option>
+                        </select>
+                        <button class="btn primary" id="btn-view-rip-log" style="padding: 8px 14px; font-size: 0.82rem;" onclick="viewSelectedRipLog()">View Log</button>
+                    </div>
+                    <pre class="log-box" id="settings-rip-log-viewer" style="display: none; max-height: 280px;"></pre>
+                </div>
             </div>
         </div>
     </div>
