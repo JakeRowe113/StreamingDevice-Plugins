@@ -517,6 +517,8 @@ class RipJobRunner extends EventEmitter {
         '-e', enc,
         '-q', quality,
         '--all-subtitles',
+        '--subtitle-burned=none',
+        '--subtitle-default=none',
         '--all-audio',
         '--aencoder', 'copy',
         '--audio-copy-mask', 'aac,ac3,eac3,truehd,dts,dtshd,mp2,mp3,flac,opus',
@@ -527,6 +529,8 @@ class RipJobRunner extends EventEmitter {
       '-i', inputFile,
       '-o', outFile,
       '--all-subtitles',
+      '--subtitle-burned=none',
+      '--subtitle-default=none',
       '--audio', '1,1,2,3,4,5,6,7,8,9,10,11'
     ];
     if (encoder && isHw) {
