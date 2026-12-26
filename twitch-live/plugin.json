@@ -1,0 +1,27 @@
+{
+  "id": "twitch-live",
+  "name": "Twitch Live",
+  "category": "Streaming & Live",
+  "version": "1.0.0",
+  "author": "Rowe Network",
+  "description": "Link your Twitch account per profile via QR code to browse live followed creators and display live Twitch streams on your Home screen banner.",
+  "svgIcon": "twitch",
+  "brand": "#9146FF",
+  "capabilities": ["twitch-live", "home-banner"],
+  "tags": ["Twitch", "Live Streams", "Home Banner", "OAuth QR"],
+  "type": "page",
+  "entryPage": "twitch-live.html",
+  "bannerProvider": "banner.js",
+  "files": [
+    "twitch-live.html",
+    "twitch-live.js",
+    "twitch.js",
+    "banner.js"
+  ],
+  "homeApp": {
+    "id": "plugin_twitch_live",
+    "name": "Twitch Live",
+    "brand": "#9146FF",
+    "svgIcon": "twitch"
+  }
+}

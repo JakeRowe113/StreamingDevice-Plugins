@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Twitch Live</title>
+    <script>
+        (function() {
+            const params = new URLSearchParams(window.location.search);
+            const appDir = params.get('appDir') || '';
+            window.__HOST_APP_DIR = appDir;
+            window.__HOST_HOME_URL = params.get('home') || (appDir ? `file://${encodeURI(appDir + '/index.html')}` : 'index.html');
+            if (appDir) {
+                for (const rel of ['storage.js', 'profiles/profiles-store.js']) {
+                    const s = document.createElement('script');
+                    s.src = `file://${encodeURI(appDir + '/' + rel)}`;
+                    s.async = false;
+                    document.head.appendChild(s);
+                }
+            }
+            const savedScale = localStorage.getItem('system_display_scale');
+            if (savedScale) {
+                const factor = parseFloat(savedScale) / 100;
+                try { require('electron').webFrame.setZoomFactor(factor); } catch (e) { document.documentElement.style.zoom = factor; }
+            }
+        })();
+    </script>
+    <style>
+        :root {
+            --bg: #070709;
+            --surface: #121218;
+            --surface-hover: #1b1b24;
+            --border: rgba(255, 255, 255, 0.08);
+            --border-strong: rgba(255, 255, 255, 0.18);
+            --text: #f4f4f5;
+            --soft: #a1a1aa;
+            --muted: #71717a;
+            --purple: #9146FF;
+            --purple-soft: rgba(145, 70, 255, 0.16);
+            --danger: #f87171;
+            --success: #4ade80;
+        }
+        * { box-sizing: border-box; }
+        html, body {
+            margin: 0; padding: 0; width: 100vw; height: 100vh;
+            background: var(--bg); color: var(--text); overflow: hidden;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            -webkit-font-smoothing: antialiased; user-select: none;
+        }
+        .topbar {
+            height: 74px; padding: 0 32px; display: flex; align-items: center; justify-content: space-between;
+            border-bottom: 1px solid var(--border); background: rgba(10, 10, 14, 0.9);
+        }
+        .top-group { display: flex; align-items: center; gap: 12px; }
+        .icon-btn {
+            width: 40px; height: 40px; border-radius: 12px; background: var(--surface);
+            border: 1px solid var(--border); color: var(--soft); display: inline-flex;
+            align-items: center; justify-content: center; text-decoration: none; cursor: pointer;
+            transition: background 0.15s, color 0.15s, border-color 0.15s;
+        }
+        .icon-btn:hover, .icon-btn:focus { background: var(--surface-hover); color: #fff; border-color: var(--border-strong); outline: none; }
+        .icon-btn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+        .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; }
+        .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--purple); box-shadow: 0 0 12px var(--purple); }
+        .pill {
+            display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border-radius: 999px;
+            background: var(--surface); border: 1px solid var(--border); font-size: 0.8rem; font-weight: 600; color: var(--soft);
+        }
+        .pill.ok { color: var(--success); border-color: rgba(74, 222, 128, 0.35); background: rgba(74, 222, 128, 0.08); }
+        .btn {
+            padding: 9px 16px; border-radius: 10px; border: 1px solid var(--border-strong);
+            background: var(--surface); color: #fff; font-weight: 600; font-size: 0.85rem; cursor: pointer;
+            font-family: inherit; transition: background 0.14s, transform 0.1s;
+        }
+        .btn:hover, .btn:focus { background: var(--surface-hover); outline: none; }
+        .btn.primary { background: var(--purple); border-color: var(--purple); }
+        .btn.primary:hover { background: #7e33f5; }
+        .btn.danger { background: rgba(248, 113, 113, 0.15); border-color: rgba(248, 113, 113, 0.4); color: #fca5a5; }
+        .main {
+            height: calc(100vh - 74px); overflow-y: auto; padding: 28px 36px 48px;
+        }
+        .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+        .section-title { font-size: 1.35rem; font-weight: 700; margin: 0; }
+        .grid {
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px;
+        }
+        .card {
+            background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden;
+            cursor: pointer; text-decoration: none; color: inherit; display: flex; flex-direction: column;
+            transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+        }
+        .card:hover, .card:focus {
+            transform: translateY(-3px); border-color: rgba(145, 70, 255, 0.65);
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55); outline: none;
+        }
+        .thumb { position: relative; aspect-ratio: 16 / 9; background: #09090d; overflow: hidden; }
+        .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .live-badge {
+            position: absolute; top: 10px; left: 10px; padding: 3px 8px; border-radius: 6px;
+            background: #e91916; color: #fff; font-size: 0.7rem; font-weight: 800; letter-spacing: 0.05em;
+        }
+        .viewer-badge {
+            position: absolute; bottom: 10px; left: 10px; padding: 3px 8px; border-radius: 6px;
+            background: rgba(0, 0, 0, 0.78); color: #f4f4f5; font-size: 0.74rem; font-weight: 600;
+        }
+        .card-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 4px; }
+        .card-name { font-size: 1rem; font-weight: 700; color: #fff; }
+        .card-title { font-size: 0.84rem; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .card-game { font-size: 0.76rem; color: #c084fc; font-weight: 600; margin-top: 2px; }
+        .empty {
+            max-width: 520px; margin: 90px auto 0; text-align: center; padding: 36px 28px;
+            background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
+        }
+        .empty h2 { margin: 0 0 10px; font-size: 1.35rem; }
+        .empty p { margin: 0 0 22px; color: var(--soft); font-size: 0.92rem; line-height: 1.5; }
+        .modal-bg {
+            position: fixed; inset: 0; background: rgba(0, 0, 0, 0.76); backdrop-filter: blur(10px);
+            display: none; align-items: center; justify-content: center; z-index: 100; padding: 20px;
+        }
+        .modal-bg.open { display: flex; }
+        .modal {
+            width: 100%; max-width: 560px; background: #111116; border: 1px solid var(--border-strong);
+            border-radius: 20px; padding: 26px; display: flex; flex-direction: column; gap: 16px;
+        }
+        .modal-head { display: flex; align-items: center; justify-content: space-between; }
+        .modal-head h3 { margin: 0; font-size: 1.15rem; }
+        .field { display: flex; flex-direction: column; gap: 6px; }
+        .field label { font-size: 0.8rem; color: var(--soft); font-weight: 600; }
+        .input {
+            width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong);
+            background: #08080b; color: #fff; font-size: 0.9rem; font-family: inherit;
+        }
+        .device-box {
+            display: none; padding: 16px; border-radius: 14px; background: var(--purple-soft);
+            border: 1px solid rgba(145, 70, 255, 0.4); align-items: center; gap: 18px;
+        }
+        .device-box.show { display: flex; }
+        .device-box img { width: 120px; height: 120px; border-radius: 10px; background: #fff; padding: 6px; }
+        .code { font-size: 1.8rem; font-weight: 800; letter-spacing: 0.16em; color: #d8b4fe; font-family: monospace; }
+        .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .sub { font-size: 0.82rem; color: var(--soft); }
+        .toast {
+            position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px);
+            background: #18181f; border: 1px solid var(--border-strong); color: #fff; padding: 10px 18px;
+            border-radius: 999px; font-size: 0.85rem; font-weight: 600; opacity: 0; pointer-events: none;
+            transition: opacity 0.2s, transform 0.2s; z-index: 200;
+        }
+        .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    </style>
+</head>
+<body>
+    <header class="topbar">
+        <div class="top-group">
+            <a id="tl-home-link" class="icon-btn" title="Home">
+                <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+            </a>
+            <div class="brand"><span class="brand-dot"></span><span>Twitch Live</span></div>
+        </div>
+        <div class="top-group">
+            <span class="pill" id="tl-status-pill">Not Linked</span>
+            <button class="btn" onclick="refreshStreams(true)">Refresh</button>
+            <button class="btn primary" onclick="openAccountModal()">⚙ Account</button>
+        </div>
+    </header>
+
+    <main class="main">
+        <div class="section-head">
+            <h1 class="section-title" id="tl-heading">Followed Live Channels</h1>
+            <button class="btn" onclick="openTwitchHome()">Open Twitch.tv</button>
+        </div>
+        <div id="tl-content"></div>
+    </main>
+
+    <div class="modal-bg" id="tl-modal">
+        <div class="modal">
+            <div class="modal-head">
+                <h3>Twitch Account Linking</h3>
+                <button class="btn" onclick="closeAccountModal()">Close</button>
+            </div>
+            <div class="sub" id="tl-profile-sub">Linked per profile — shows your live followed channels here and on the Home banner.</div>
+            <div class="field">
+                <label for="tl-client-id">Twitch Application Client ID (Public type at dev.twitch.tv)</label>
+                <input type="text" id="tl-client-id" class="input" placeholder="e.g. gp762nuuoqcoxypju8c569th9wz7q5" autocomplete="off" onchange="onClientIdChange()">
+            </div>
+            <div class="device-box" id="tl-device-box">
+                <img id="tl-qr-img" src="" alt="QR Code">
+                <div style="display: flex; flex-direction: column; gap: 6px;">
+                    <div class="sub">Scan QR or visit <strong>twitch.tv/activate</strong></div>
+                    <div class="code" id="tl-user-code">--------</div>
+                    <div class="sub" id="tl-poll-status">Waiting for approval...</div>
+                </div>
+            </div>
+            <div class="row">
+                <button class="btn primary" id="tl-btn-link" onclick="startLinkFlow()">Link Twitch Account</button>
+                <button class="btn" id="tl-btn-cancel" onclick="cancelLinkFlow()" style="display: none;">Cancel</button>
+                <button class="btn" id="tl-btn-test" onclick="testConnection()" style="display: none;">Test</button>
+                <button class="btn danger" id="tl-btn-unlink" onclick="unlinkAccount()" style="display: none;">Unlink</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="tl-toast"></div>
+
+    <script>
+        document.getElementById('tl-home-link').href = window.__HOST_HOME_URL;
+        if (window.__HOST_APP_DIR) {
+            const c = document.createElement('script');
+            c.src = `file://${encodeURI(window.__HOST_APP_DIR + '/controller.js')}`;
+            document.body.appendChild(c);
+        }
+    </script>
+    <script src="twitch.js"></script>
+    <script src="twitch-live.js"></script>
+</body>
+</html>
