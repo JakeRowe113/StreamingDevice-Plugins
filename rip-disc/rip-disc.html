@@ -1249,6 +1249,10 @@
         <section class="step-screen active" id="step-mode">
             <div class="step-inner">
                 <div class="step-eyebrow">RipDisc</div>
+                <div id="queue-mode-banner" style="display: none; align-items: center; gap: 12px; padding: 9px 16px; border-radius: 999px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.4); color: #7dd3fc; font-size: 0.84rem; font-weight: 600;">
+                    <span>Queueing Next Disc (current rip finishing in background)</span>
+                    <button class="btn" style="padding: 5px 12px; font-size: 0.78rem;" onclick="exitQueueMode()">← Back to Active Rip</button>
+                </div>
                 <h1 class="step-prompt">What are you ripping?</h1>
                 <div class="choice-grid">
                     <button class="choice-card" onclick="chooseRipMode('movie')">
@@ -1465,8 +1469,13 @@
                     <div class="progress-track"><div class="progress-fill" id="rip-progress-fill"></div></div>
                 </div>
                 <p class="step-sub" style="margin-top: -6px;">Running in the background — you can safely leave this page or watch another app and come back anytime to check progress.</p>
+                <div id="rip-queued-pill" style="display: none; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(74, 222, 128, 0.12); border: 1px solid rgba(74, 222, 128, 0.4); color: #86efac; font-size: 0.84rem; font-weight: 600;">
+                    <span id="rip-queued-text">Next up: ...</span>
+                    <button class="btn" style="padding: 3px 10px; font-size: 0.75rem;" onclick="clearQueuedRip()">Remove</button>
+                </div>
                 <pre class="log-box" id="rip-log-box" style="display: none;"></pre>
                 <div class="nav-actions">
+                    <button class="btn primary" id="btn-queue-next" style="display: none;" onclick="openQueueNextWizard()">+ Queue Next Disc</button>
                     <button class="btn primary" onclick="window.location.href = window.__HOST_HOME_URL">Continue in Background</button>
                     <button class="btn" id="btn-toggle-logs" onclick="toggleRipLogs()">Show Logs</button>
                     <button class="btn danger" id="btn-cancel-rip" onclick="cancelActiveRip()">Cancel Rip</button>

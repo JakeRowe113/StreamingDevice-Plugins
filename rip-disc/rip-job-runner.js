@@ -105,8 +105,10 @@ class RipJobRunner extends EventEmitter {
     this.proc = null;
     this.cancelled = false;
     this.lastEmitAt = 0;
+    this.queuedPayload = null;
     this.state = {
       active: false,
+      discEjected: false,
       done: false,
       success: false,
       mode: '',
@@ -117,6 +119,7 @@ class RipJobRunner extends EventEmitter {
       doneSub: '',
       logs: [],
       pendingTransfer: null,
+      queuedJob: null,
       lastTempDir: '',
       tempFileCount: 0,
       tempSizeBytes: 0
@@ -571,6 +574,47 @@ class RipJobRunner extends EventEmitter {
     return { ok: true };
   }
 
+  queueNext(payload = {}) {
+    if (!this.state.active) {
+      return { ok: false, message: 'No active rip — start the rip directly instead.' };
+    }
+    if (!this.state.discEjected) {
+      return { ok: false, message: 'Wait until the current disc ejects before queueing the next rip.' };
+    }
+    const mode = payload.mode === 'tv' ? 'tv' : 'movie';
+    const summary = mode === 'movie'
+      ? `${String(payload.movie || 'Movie').trim()} (${String(payload.year || '').trim()})`
+      : `${String(payload.show || 'TV Show').trim()} • Season ${payload.season || 1}`;
+    this.queuedPayload = Object.assign({}, payload, { mode });
+    this.state.queuedJob = {
+      mode,
+      summary,
+      queuedAt: new Date().toISOString()
+    };
+    this._log(`Queued next rip: ${summary}`);
+    this._emitState(true);
+    return { ok: true, state: this.getState() };
+  }
+
+  clearQueue() {
+    this.queuedPayload = null;
+    this.state.queuedJob = null;
+    this._emitState(true);
+    return { ok: true, state: this.getState() };
+  }
+
+  _maybeStartQueuedNext() {
+    if (!this.queuedPayload || this.cancelled) return;
+    const nextPayload = this.queuedPayload;
+    this.queuedPayload = null;
+    this.state.queuedJob = null;
+    setTimeout(() => {
+      if (!this.state.active) {
+        this.start(nextPayload).catch(() => {});
+      }
+    }, 1200);
+  }
+
   clearDone() {
     if (this.state.active) return { ok: false };
     this.state.done = false;
@@ -599,6 +643,7 @@ class RipJobRunner extends EventEmitter {
     this.cancelled = false;
     this.state = {
       active: true,
+      discEjected: false,
       done: false,
       success: false,
       mode,
@@ -609,6 +654,7 @@ class RipJobRunner extends EventEmitter {
       doneSub: '',
       logs: [],
       pendingTransfer: this.state.pendingTransfer,
+      queuedJob: this.state.queuedJob,
       lastTempDir: String(payload.tempDir || '').trim(),
       tempFileCount: 0,
       tempSizeBytes: 0
@@ -626,16 +672,18 @@ class RipJobRunner extends EventEmitter {
   }
 
   async scanDiscTitles(opts = {}) {
-    if (this.state.active) {
-      return { ok: false, message: 'Cannot scan while a rip is active.' };
+    if (this.state.active && !this.state.discEjected) {
+      return { ok: false, message: 'Optical drive is still in use by the active rip.' };
     }
     const makemkv = await whichBin(['makemkvcon', 'makemkv.makemkvcon']);
     if (!makemkv) {
       return { ok: false, message: 'MakeMKV is not installed.' };
     }
 
-    // Clear any orphaned makemkvcon left over from a prior restart/crash that could lock /dev/sr0
-    await this._cleanupStaleRippers();
+    // Clear any orphaned makemkvcon only when no rip is active (never kill active HandBrake)
+    if (!this.state.active) {
+      await this._cleanupStaleRippers();
+    }
 
     const minLength = Number.isFinite(Number(opts.minLength)) ? Math.max(0, parseInt(opts.minLength, 10)) : 300;
     const args = ['-r'];
@@ -819,6 +867,8 @@ class RipJobRunner extends EventEmitter {
 
       this._setProgress('Step 3 of 5', 'Ejecting Disc', 50, true);
       await this._ejectDisc();
+      this.state.discEjected = true;
+      this._emitState(true);
 
       const probedHeight = await this._probeVideoHeight(tools.ffprobe, mainFile);
       const isUhd = movieFormat === 'u' || (probedHeight !== null && probedHeight >= 1600);
@@ -874,15 +924,18 @@ class RipJobRunner extends EventEmitter {
       const mins = ((Date.now() - startMs) / 60000).toFixed(1);
 
       this.state.active = false;
+      this.state.discEjected = false;
       this.state.done = true;
       this.state.success = true;
       this.state.pct = 100;
       this.state.doneTitle = 'Movie Ready';
       this.state.doneSub = `${formatted}.mkv (${mins} min) → ${yearDir}`;
       this._emitState(true);
+      this._maybeStartQueuedNext();
     } catch (err) {
       this._log(`✗ ${err.message}`);
       this.state.active = false;
+      this.state.discEjected = false;
       this.state.done = true;
       this.state.success = false;
       this.state.doneTitle = 'Movie Rip Failed';
@@ -965,6 +1018,8 @@ class RipJobRunner extends EventEmitter {
 
       this._setProgress('Step 2 of 4', 'Ejecting Disc', 42, true);
       await this._ejectDisc();
+      this.state.discEjected = true;
+      this._emitState(true);
 
       const mkvFiles = fs.readdirSync(tempDir)
         .filter(f => f.toLowerCase().endsWith('.mkv'))
@@ -1055,15 +1110,18 @@ class RipJobRunner extends EventEmitter {
       const rangeStr = processed > 1 ? `${sStr}–E${String(epNum - 1).padStart(2, '0')}` : (processed === 1 ? sStr : '0 episodes');
 
       this.state.active = false;
+      this.state.discEjected = false;
       this.state.done = true;
       this.state.success = processed > 0;
       this.state.pct = 100;
       this.state.doneTitle = processed > 0 ? 'Episodes Ready' : 'No Matching Tracks';
       this.state.doneSub = `${show} • ${rangeStr} (${processed} encoded, ${skipped} skipped • ${mins} min)`;
       this._emitState(true);
+      if (processed > 0) this._maybeStartQueuedNext();
     } catch (err) {
       this._log(`✗ ${err.message}`);
       this.state.active = false;
+      this.state.discEjected = false;
       this.state.done = true;
       this.state.success = false;
       this.state.doneTitle = 'TV Rip Failed';

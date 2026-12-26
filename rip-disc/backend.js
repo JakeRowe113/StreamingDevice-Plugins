@@ -30,6 +30,8 @@ function init(hostApi) {
   hostApi.handle('rip-disc-hw-info', async () => await runner.detectHardwareProfile());
   hostApi.handle('rip-disc-scan-titles', async (_e, payload = {}) => await runner.scanDiscTitles(payload));
   hostApi.handle('rip-disc-start', async (_e, payload = {}) => await runner.start(payload));
+  hostApi.handle('rip-disc-queue-next', (_e, payload = {}) => runner.queueNext(payload));
+  hostApi.handle('rip-disc-clear-queue', () => runner.clearQueue());
   hostApi.handle('rip-disc-cancel', () => runner.cancel());
   hostApi.handle('rip-disc-clear-done', () => runner.clearDone());
   hostApi.handle('rip-disc-retry-transfer', async (_e, payload = {}) => await runner.retryPendingTransfer(payload));

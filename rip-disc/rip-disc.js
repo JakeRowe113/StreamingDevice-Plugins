@@ -29,6 +29,9 @@
     let movieFormat = 'b'; // 'u' = 4K UHD 2160p, 'b' = Blu-Ray 1080p, 'd' = DVD 480p
     let tvFilter = '1';    // '1' = 15-35m, '2' = 35-65m, '3' = all
     let activeJob = null;
+    let queueMode = false;
+    let currentDiscEjected = false;
+    let currentQueuedJob = null;
     let discReady = false;
     let discDisplayLabel = 'No disc inserted';
     let discRawLabel = '';
@@ -641,13 +644,19 @@
     function updateStartButtonState() {
         const btn = document.getElementById('btn-start-rip');
         if (!btn) return;
-        const busy = Boolean(activeJob);
+        const busy = Boolean(activeJob) && !queueMode;
         const missingTools = !tools.makemkv || !tools.handbrake;
         const canStart = !busy && !missingTools && discReady;
         btn.disabled = !canStart;
-        btn.textContent = busy
-            ? 'Ripping...'
-            : (missingTools ? 'Install Tools in Settings (⚙)' : (discReady ? 'Start Rip' : 'Insert a Disc to Start'));
+        if (queueMode && activeJob) {
+            btn.textContent = missingTools
+                ? 'Install Tools in Settings (⚙)'
+                : (discReady ? 'Add to Queue' : 'Insert Next Disc to Queue');
+        } else {
+            btn.textContent = busy
+                ? 'Ripping...'
+                : (missingTools ? 'Install Tools in Settings (⚙)' : (discReady ? 'Start Rip' : 'Insert a Disc to Start'));
+        }
     }
 
     // === SETTINGS OVERLAY ===
@@ -1473,13 +1482,62 @@
         }
     };
 
+    // === QUEUE NEXT DISC (ONLY AFTER DRIVE EJECTS) ===
+    function updateQueueUi() {
+        const qBtn = document.getElementById('btn-queue-next');
+        const qPill = document.getElementById('rip-queued-pill');
+        const qText = document.getElementById('rip-queued-text');
+        const qBanner = document.getElementById('queue-mode-banner');
+        const canQueue = Boolean(activeJob && currentDiscEjected && !currentQueuedJob);
+
+        if (qBtn) qBtn.style.display = canQueue ? '' : 'none';
+        if (qPill && qText) {
+            if (activeJob && currentQueuedJob) {
+                qText.textContent = `Next Up: ${currentQueuedJob.summary}`;
+                qPill.style.display = 'inline-flex';
+            } else {
+                qPill.style.display = 'none';
+            }
+        }
+        if (qBanner) qBanner.style.display = (queueMode && activeJob) ? 'inline-flex' : 'none';
+    }
+
+    window.openQueueNextWizard = function () {
+        if (!activeJob || !currentDiscEjected) return;
+        queueMode = true;
+        lastSuggestedDiscKey = '';
+        scannedDiscKey = '';
+        scannedTitles = [];
+        selectedTitleIds = [];
+        updateQueueUi();
+        refreshDriveAndSpace();
+        window.goStep('step-mode');
+    };
+
+    window.exitQueueMode = function () {
+        queueMode = false;
+        updateQueueUi();
+        if (activeJob) window.goStep('step-ripping');
+    };
+
+    window.clearQueuedRip = async function () {
+        if (!ipcRenderer) return;
+        const res = await ipcRenderer.invoke('rip-disc-clear-queue').catch(() => null);
+        if (res && res.state) applyBackgroundRipState(res.state);
+        showToast('Removed queued rip');
+    };
+
     // === PERSISTENT BACKGROUND RIP STATE SYNC ===
     function applyBackgroundRipState(st) {
         if (!st) return;
         const wasActive = Boolean(activeJob);
         activeJob = st.active ? { background: true } : null;
-        setBusy(Boolean(st.active));
+        currentDiscEjected = Boolean(st.active && st.discEjected);
+        currentQueuedJob = st.queuedJob || null;
+        if (!st.active) queueMode = false;
+        setBusy(Boolean(st.active) && !queueMode);
         renderPendingTransferBanner(st.pendingTransfer);
+        updateQueueUi();
 
         const cleanBtn = document.getElementById('btn-clean-temp-done');
         if (cleanBtn) {
@@ -1503,7 +1561,7 @@
 
         if (st.active) {
             setProgress(st.stepEyebrow || 'Ripping', st.stepTitle || 'Working...', st.pct || 0);
-            if (currentStep !== 'step-ripping') {
+            if (!queueMode && currentStep !== 'step-ripping') {
                 window.goStep('step-ripping');
             }
         } else if (st.done) {
@@ -1516,7 +1574,7 @@
 
     // === START RIP PIPELINES (DELEGATED TO MAIN PROCESS) ===
     window.startConfiguredRip = async function () {
-        if (activeJob) return;
+        if (activeJob && !queueMode) return;
         await refreshDriveAndSpace();
         if (!discReady || !tools.makemkv || !tools.handbrake) {
             updateStartButtonState();
@@ -1560,6 +1618,19 @@
                 tempDir: getActiveTempDir(),
                 tvLib: cfg.tvLib
             };
+        }
+
+        if (queueMode && activeJob) {
+            const res = await ipcRenderer.invoke('rip-disc-queue-next', payload);
+            if (res && res.ok) {
+                queueMode = false;
+                applyBackgroundRipState(res.state);
+                window.goStep('step-ripping');
+                showToast('Next disc queued — will start automatically when current rip finishes!');
+            } else {
+                showToast((res && res.message) || 'Could not queue next rip.');
+            }
+            return;
         }
 
         const res = await ipcRenderer.invoke('rip-disc-start', payload);
@@ -1692,6 +1763,6 @@
         ipcRenderer.invoke('rip-disc-get-state').then(applyBackgroundRipState).catch(() => {});
     }
     setInterval(() => {
-        if (!activeJob) refreshDriveAndSpace();
+        if (!activeJob || queueMode) refreshDriveAndSpace();
     }, 3500);
 })();
