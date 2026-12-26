@@ -1493,7 +1493,16 @@
         if (qBtn) qBtn.style.display = canQueue ? '' : 'none';
         if (qPill && qText) {
             if (activeJob && currentQueuedJob) {
-                qText.textContent = `Next Up: ${currentQueuedJob.summary}`;
+                let statusSuffix = '';
+                if (currentQueuedJob.status === 'reading') {
+                    const p = Math.round(Number(currentQueuedJob.pct) || 0);
+                    statusSuffix = ` — Reading Disc ${p}%`;
+                } else if (currentQueuedJob.status === 'ready') {
+                    statusSuffix = ' — Ready to Transcode ✓';
+                } else if (currentQueuedJob.status === 'error') {
+                    statusSuffix = ` — Error: ${currentQueuedJob.error || 'Read failed'}`;
+                }
+                qText.textContent = `Next Up: ${currentQueuedJob.summary}${statusSuffix}`;
                 qPill.style.display = 'inline-flex';
             } else {
                 qPill.style.display = 'none';
@@ -1626,7 +1635,7 @@
                 queueMode = false;
                 applyBackgroundRipState(res.state);
                 window.goStep('step-ripping');
-                showToast('Next disc queued — will start automatically when current rip finishes!');
+                showToast('Next disc queued — reading disc in parallel while current rip finishes!');
             } else {
                 showToast((res && res.message) || 'Could not queue next rip.');
             }

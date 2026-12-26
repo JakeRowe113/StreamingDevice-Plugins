@@ -79,6 +79,13 @@ function getTempDirStats(dir) {
   return { count, bytes };
 }
 
+function createJobTempDir(baseTempDir) {
+  const id = `rip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const dir = path.join(baseTempDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 function cleanTempDir(dir) {
   let removed = 0;
   let freedBytes = 0;
@@ -95,6 +102,9 @@ function cleanTempDir(dir) {
         }
       } catch (e) {}
     }
+    if (/^rip-\d+-[a-z0-9]+$/i.test(path.basename(dir))) {
+      try { fs.rmdirSync(dir); } catch (e) {}
+    }
   } catch (e) {}
   return { removed, freedBytes };
 }
@@ -103,6 +113,9 @@ class RipJobRunner extends EventEmitter {
   constructor() {
     super();
     this.proc = null;
+    this.preExtractProc = null;
+    this.preExtractCancelled = false;
+    this.preExtractPromise = null;
     this.cancelled = false;
     this.lastEmitAt = 0;
     this.queuedPayload = null;
@@ -564,9 +577,132 @@ class RipJobRunner extends EventEmitter {
     return res;
   }
 
+  _spawnPreExtract(bin, args, onLine) {
+    return new Promise((resolve) => {
+      if (this.preExtractCancelled) {
+        resolve({ ok: false, code: -1, cancelled: true });
+        return;
+      }
+      const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      this.preExtractProc = child;
+
+      let bufOut = '';
+      let bufErr = '';
+      const pump = (chunk, isErr) => {
+        const text = chunk.toString('utf8');
+        if (isErr) bufErr += text;
+        else bufOut += text;
+        const lines = (isErr ? bufErr : bufOut).split(/[\r\n]+/);
+        const rem = lines.pop() || '';
+        if (isErr) bufErr = rem;
+        else bufOut = rem;
+        lines.forEach((line) => {
+          const clean = line.trim();
+          if (clean && typeof onLine === 'function') onLine(clean);
+        });
+      };
+
+      child.stdout.on('data', d => pump(d, false));
+      child.stderr.on('data', d => pump(d, true));
+      child.on('error', (err) => {
+        resolve({ ok: false, code: -1, error: err.message });
+      });
+      child.on('close', (code) => {
+        if (this.preExtractProc === child) this.preExtractProc = null;
+        resolve({ ok: code === 0 && !this.preExtractCancelled, code, cancelled: this.preExtractCancelled });
+      });
+    });
+  }
+
+  async _preExtractQueued(payload) {
+    try {
+      const makemkv = await whichBin(['makemkvcon', 'makemkv.makemkvcon']);
+      if (!makemkv) throw new Error('MakeMKV not found.');
+      const jobTempDir = payload._jobTempDir;
+      fs.mkdirSync(jobTempDir, { recursive: true });
+
+      const selectedIds = Array.isArray(payload.selectedTitleIds)
+        ? payload.selectedTitleIds.map(n => parseInt(n, 10)).filter(n => Number.isFinite(n) && n >= 0)
+        : [];
+      const scanMinLen = Number.isFinite(Number(payload.scanMinLength))
+        ? Math.max(0, parseInt(payload.scanMinLength, 10))
+        : (payload.mode === 'tv' && payload.tvFilter === '3' ? 0 : 300);
+
+      let lastMkvErr = '';
+      const runOneMkv = async (titleArg, basePct, spanPct) => {
+        const args = ['-r', '--progress=-same'];
+        if (scanMinLen > 0) args.push(`--minlength=${scanMinLen}`);
+        args.push('mkv', 'disc:0', titleArg, jobTempDir);
+        const res = await this._spawnPreExtract(makemkv, args, (line) => {
+          if (line.startsWith('PRGV:')) {
+            const p = line.slice(5).split(',').map(Number);
+            if (p.length >= 3 && p[2] > 0 && this.state.queuedJob) {
+              this.state.queuedJob.pct = Math.max(0, Math.min(99, basePct + (p[1] / p[2]) * spanPct));
+              this._emitState(false);
+            }
+          } else if (line.startsWith('MSG:')) {
+            const m = line.match(/"([^"]+)"/);
+            if (m && /error|failed|corrupt|hash|key|expired|unreadable|unable|too old/i.test(m[1])) {
+              lastMkvErr = m[1];
+            }
+          }
+        });
+        if (!res.ok) throw new Error(res.cancelled ? 'Queue cancelled.' : (lastMkvErr || 'Pre-extraction failed.'));
+      };
+
+      if (payload.mode === 'movie') {
+        const target = selectedIds.length > 0 ? String(selectedIds[0]) : 'all';
+        await runOneMkv(target, 0, 95);
+        const mkvs = fs.readdirSync(jobTempDir)
+          .filter(f => f.toLowerCase().endsWith('.mkv'))
+          .map(f => ({ name: f, full: path.join(jobTempDir, f), size: fs.statSync(path.join(jobTempDir, f)).size }))
+          .sort((a, b) => b.size - a.size);
+        if (mkvs.length === 0) throw new Error(lastMkvErr || 'No MKV tracks saved.');
+        for (let i = 1; i < mkvs.length; i++) {
+          try { fs.unlinkSync(mkvs[i].full); } catch (e) {}
+        }
+        payload._preExtracted = { ok: true, jobTempDir, mainFile: mkvs[0].full, mainName: mkvs[0].name, mainSize: mkvs[0].size };
+      } else {
+        if (selectedIds.length > 0) {
+          for (let i = 0; i < selectedIds.length; i++) {
+            await runOneMkv(String(selectedIds[i]), (i / selectedIds.length) * 95, 95 / selectedIds.length);
+          }
+        } else {
+          await runOneMkv('all', 0, 95);
+        }
+        const mkvFiles = fs.readdirSync(jobTempDir)
+          .filter(f => f.toLowerCase().endsWith('.mkv'))
+          .sort()
+          .map(f => path.join(jobTempDir, f));
+        if (mkvFiles.length === 0) throw new Error(lastMkvErr || 'No MKV tracks saved.');
+        payload._preExtracted = { ok: true, jobTempDir, mkvFiles };
+      }
+
+      if (this.preExtractCancelled) return;
+      await this._ejectDisc();
+
+      if (this.state.queuedJob) {
+        this.state.queuedJob.status = 'ready';
+        this.state.queuedJob.pct = 100;
+        this._log(`✓ Next disc ready to transcode (${this.state.queuedJob.summary})`);
+        this._emitState(true);
+      }
+    } catch (err) {
+      if (this.preExtractCancelled) return;
+      payload._preExtracted = { ok: false, error: err.message };
+      if (this.state.queuedJob) {
+        this.state.queuedJob.status = 'error';
+        this.state.queuedJob.error = err.message;
+        this._log(`! Pre-reading next disc failed: ${err.message}`);
+        this._emitState(true);
+      }
+    }
+  }
+
   cancel() {
     if (!this.state.active) return { ok: false };
     this.cancelled = true;
+    this.clearQueue();
     if (this.proc) {
       this._killProcessTree(this.proc);
     }
@@ -581,23 +717,58 @@ class RipJobRunner extends EventEmitter {
     if (!this.state.discEjected) {
       return { ok: false, message: 'Wait until the current disc ejects before queueing the next rip.' };
     }
+    const baseTemp = String(payload.tempDir || '').trim();
+    if (!baseTemp) {
+      return { ok: false, message: 'Missing temp directory.' };
+    }
     const mode = payload.mode === 'tv' ? 'tv' : 'movie';
     const summary = mode === 'movie'
       ? `${String(payload.movie || 'Movie').trim()} (${String(payload.year || '').trim()})`
       : `${String(payload.show || 'TV Show').trim()} • Season ${payload.season || 1}`;
-    this.queuedPayload = Object.assign({}, payload, { mode });
+    const jobTempDir = createJobTempDir(baseTemp);
+    this.preExtractCancelled = false;
+    this.queuedPayload = Object.assign({}, payload, { mode, _jobTempDir: jobTempDir, _preExtracted: null });
     this.state.queuedJob = {
       mode,
       summary,
+      status: 'reading',
+      pct: 0,
+      jobTempDir,
       queuedAt: new Date().toISOString()
     };
-    this._log(`Queued next rip: ${summary}`);
+    this._log(`Queued next rip (reading disc in parallel): ${summary}`);
     this._emitState(true);
+
+    // Begin reading the next disc immediately into its own isolated temp subfolder!
+    this.preExtractPromise = this._preExtractQueued(this.queuedPayload);
     return { ok: true, state: this.getState() };
   }
 
   clearQueue() {
+    this.preExtractCancelled = true;
+    if (this.preExtractProc) {
+      try { process.kill(-this.preExtractProc.pid, 'SIGKILL'); } catch (e) {
+        try { this.preExtractProc.kill('SIGKILL'); } catch (e2) {}
+      }
+      this.preExtractProc = null;
+      // On kiosk Electron with Snap AppArmor, invoke unconfined helper to kill only makemkvcon
+      // without touching an active HandBrakeCLI transcode.
+      const helper = resolveRipHelperPath();
+      const user = (() => { try { return os.userInfo().username; } catch (e) { return 'kiosk'; } })();
+      if (helper) {
+        runCmd('sudo', ['-n', helper, 'kill-makemkv', user], 3000).catch(() => {});
+      }
+      const uid = typeof process.getuid === 'function' ? String(process.getuid()) : '';
+      if (uid) {
+        runCmd('pkill', ['-9', '-u', uid, '-x', 'makemkvcon'], 2000).catch(() => {});
+        runCmd('pkill', ['-9', '-u', uid, '-x', 'mmccextr'], 2000).catch(() => {});
+      }
+    }
+    if (this.queuedPayload && this.queuedPayload._jobTempDir) {
+      cleanTempDir(this.queuedPayload._jobTempDir);
+    }
     this.queuedPayload = null;
+    this.preExtractPromise = null;
     this.state.queuedJob = null;
     this._emitState(true);
     return { ok: true, state: this.getState() };
@@ -606,13 +777,19 @@ class RipJobRunner extends EventEmitter {
   _maybeStartQueuedNext() {
     if (!this.queuedPayload || this.cancelled) return;
     const nextPayload = this.queuedPayload;
+    const inFlightPre = this.preExtractPromise;
     this.queuedPayload = null;
+    this.preExtractPromise = null;
     this.state.queuedJob = null;
-    setTimeout(() => {
+    setTimeout(async () => {
+      if (this.state.active) return;
+      if (inFlightPre) {
+        try { await inFlightPre; } catch (e) {}
+      }
       if (!this.state.active) {
         this.start(nextPayload).catch(() => {});
       }
-    }, 1200);
+    }, 1000);
   }
 
   clearDone() {
@@ -808,11 +985,15 @@ class RipJobRunner extends EventEmitter {
       const movieFormat = opts.format === 'u' ? 'u' : (opts.format === 'd' ? 'd' : 'b');
       const uhdMode = opts.uhdMode === 'remux' ? 'remux' : 'encode';
       const hwAccel = opts.hwAccel === 'cpu' ? 'cpu' : 'auto';
-      const tempDir = String(opts.tempDir || '').trim();
+      const baseTempDir = String(opts.tempDir || '').trim();
       const movieLib = String(opts.movieLib || '').trim();
-      if (!movie || !year || !tempDir || !movieLib) {
+      if (!movie || !year || !baseTempDir || !movieLib) {
         throw new Error('Missing movie title, year, or directory paths.');
       }
+
+      const pre = opts._preExtracted && opts._preExtracted.ok ? opts._preExtracted : null;
+      const tempDir = pre ? pre.jobTempDir : (opts._jobTempDir || createJobTempDir(baseTempDir));
+      this.state.lastTempDir = tempDir;
 
       const quality = movieFormat === 'u' ? '- 2160p' : (movieFormat === 'b' ? '- 1080p' : '- 480p');
       const formatted = `${movie} ${year} ${quality}`.replace(/\s+/g, ' ').trim().toLowerCase().replace(/_/g, ' ');
@@ -821,54 +1002,62 @@ class RipJobRunner extends EventEmitter {
 
       fs.mkdirSync(tempDir, { recursive: true });
 
-      const selectedIds = Array.isArray(opts.selectedTitleIds)
-        ? opts.selectedTitleIds.map(n => parseInt(n, 10)).filter(n => Number.isFinite(n) && n >= 0)
-        : [];
-      const targetTitle = selectedIds.length > 0 ? String(selectedIds[0]) : 'all';
-      const scanMinLen = Number.isFinite(Number(opts.scanMinLength)) ? Math.max(0, parseInt(opts.scanMinLength, 10)) : 300;
-      const movieMkvArgs = ['-r', '--progress=-same'];
-      if (scanMinLen > 0) movieMkvArgs.push(`--minlength=${scanMinLen}`);
-      movieMkvArgs.push('mkv', 'disc:0', targetTitle, tempDir);
+      let mainFile = '';
+      if (pre && pre.mainFile && fs.existsSync(pre.mainFile)) {
+        mainFile = pre.mainFile;
+        this.state.discEjected = true;
+        this._log(`Using pre-extracted feature: ${pre.mainName} (${(pre.mainSize / 1e9).toFixed(2)} GB)`);
+        this._setProgress('Step 4 of 5', 'Transcoding', 51, true);
+      } else {
+        const selectedIds = Array.isArray(opts.selectedTitleIds)
+          ? opts.selectedTitleIds.map(n => parseInt(n, 10)).filter(n => Number.isFinite(n) && n >= 0)
+          : [];
+        const targetTitle = selectedIds.length > 0 ? String(selectedIds[0]) : 'all';
+        const scanMinLen = Number.isFinite(Number(opts.scanMinLength)) ? Math.max(0, parseInt(opts.scanMinLength, 10)) : 300;
+        const movieMkvArgs = ['-r', '--progress=-same'];
+        if (scanMinLen > 0) movieMkvArgs.push(`--minlength=${scanMinLen}`);
+        movieMkvArgs.push('mkv', 'disc:0', targetTitle, tempDir);
 
-      this._setProgress('Step 1 of 5', 'Reading Disc', 2, true);
-      this._log(`MakeMKV (title: ${targetTitle}) -> ${tempDir}`);
-      let lastMkvErr = '';
-      const mkvRes = await this._spawnTracked(tools.makemkv, movieMkvArgs, (line) => {
-        if (line.startsWith('PRGV:')) {
-          const p = line.slice(5).split(',').map(Number);
-          if (p.length >= 3 && p[2] > 0) {
-            this._setProgress('Step 1 of 5', 'Reading Disc', (p[1] / p[2]) * 45);
-          }
-        } else if (line.startsWith('MSG:')) {
-          const m = line.match(/"([^"]+)"/);
-          if (m) {
-            this._log(m[1]);
-            if (/error|failed|corrupt|hash|key|expired|unreadable|unable|too old/i.test(m[1])) {
-              lastMkvErr = m[1];
+        this._setProgress('Step 1 of 5', 'Reading Disc', 2, true);
+        this._log(`MakeMKV (title: ${targetTitle}) -> ${tempDir}`);
+        let lastMkvErr = '';
+        const mkvRes = await this._spawnTracked(tools.makemkv, movieMkvArgs, (line) => {
+          if (line.startsWith('PRGV:')) {
+            const p = line.slice(5).split(',').map(Number);
+            if (p.length >= 3 && p[2] > 0) {
+              this._setProgress('Step 1 of 5', 'Reading Disc', (p[1] / p[2]) * 45);
+            }
+          } else if (line.startsWith('MSG:')) {
+            const m = line.match(/"([^"]+)"/);
+            if (m) {
+              this._log(m[1]);
+              if (/error|failed|corrupt|hash|key|expired|unreadable|unable|too old/i.test(m[1])) {
+                lastMkvErr = m[1];
+              }
             }
           }
+        });
+        if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : (lastMkvErr || 'MakeMKV extraction failed.'));
+
+        this._setProgress('Step 2 of 5', 'Selecting Feature', 48, true);
+        const mkvs = fs.readdirSync(tempDir)
+          .filter(f => f.toLowerCase().endsWith('.mkv'))
+          .map(f => ({ name: f, full: path.join(tempDir, f), size: fs.statSync(path.join(tempDir, f)).size }))
+          .sort((a, b) => b.size - a.size);
+        if (mkvs.length === 0) {
+          throw new Error(lastMkvErr ? `No MKV tracks saved: ${lastMkvErr}` : 'No MKV tracks found after MakeMKV extraction.');
         }
-      });
-      if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : (lastMkvErr || 'MakeMKV extraction failed.'));
+        mainFile = mkvs[0].full;
+        this._log(`Keeping ${mkvs[0].name} (${(mkvs[0].size / 1e9).toFixed(2)} GB)`);
+        for (let i = 1; i < mkvs.length; i++) {
+          try { fs.unlinkSync(mkvs[i].full); } catch (e) {}
+        }
 
-      this._setProgress('Step 2 of 5', 'Selecting Feature', 48, true);
-      const mkvs = fs.readdirSync(tempDir)
-        .filter(f => f.toLowerCase().endsWith('.mkv'))
-        .map(f => ({ name: f, full: path.join(tempDir, f), size: fs.statSync(path.join(tempDir, f)).size }))
-        .sort((a, b) => b.size - a.size);
-      if (mkvs.length === 0) {
-        throw new Error(lastMkvErr ? `No MKV tracks saved: ${lastMkvErr}` : 'No MKV tracks found after MakeMKV extraction.');
+        this._setProgress('Step 3 of 5', 'Ejecting Disc', 50, true);
+        await this._ejectDisc();
+        this.state.discEjected = true;
+        this._emitState(true);
       }
-      const mainFile = mkvs[0].full;
-      this._log(`Keeping ${mkvs[0].name} (${(mkvs[0].size / 1e9).toFixed(2)} GB)`);
-      for (let i = 1; i < mkvs.length; i++) {
-        try { fs.unlinkSync(mkvs[i].full); } catch (e) {}
-      }
-
-      this._setProgress('Step 3 of 5', 'Ejecting Disc', 50, true);
-      await this._ejectDisc();
-      this.state.discEjected = true;
-      this._emitState(true);
 
       const probedHeight = await this._probeVideoHeight(tools.ffprobe, mainFile);
       const isUhd = movieFormat === 'u' || (probedHeight !== null && probedHeight >= 1600);
@@ -953,11 +1142,15 @@ class RipJobRunner extends EventEmitter {
       let epNum = parseInt(opts.startEp, 10) || 1;
       const startEp = epNum;
       const tvFilter = String(opts.tvFilter || '1');
-      const tempDir = String(opts.tempDir || '').trim();
+      const baseTempDir = String(opts.tempDir || '').trim();
       const tvLib = String(opts.tvLib || '').trim();
-      if (!show || !Number.isFinite(seasonNum) || !tempDir || !tvLib) {
+      if (!show || !Number.isFinite(seasonNum) || !baseTempDir || !tvLib) {
         throw new Error('Missing show name, season, or directory paths.');
       }
+
+      const pre = opts._preExtracted && opts._preExtracted.ok ? opts._preExtracted : null;
+      const tempDir = pre ? pre.jobTempDir : (opts._jobTempDir || createJobTempDir(baseTempDir));
+      this.state.lastTempDir = tempDir;
 
       const seasonFolder = path.join(tvLib, show, `Season ${seasonNum}`);
       const sPad = String(seasonNum).padStart(2, '0');
@@ -973,53 +1166,59 @@ class RipJobRunner extends EventEmitter {
         ? Math.max(0, parseInt(opts.scanMinLength, 10))
         : (tvFilter !== '3' ? 300 : 0);
 
-      if (selectedIds.length > 0) {
-        for (let tIdx = 0; tIdx < selectedIds.length; tIdx++) {
-          if (this.cancelled) throw new Error('Rip cancelled.');
-          const tid = String(selectedIds[tIdx]);
-          const basePct = (tIdx / selectedIds.length) * 40;
-          const spanPct = 40 / selectedIds.length;
+      if (pre && Array.isArray(pre.mkvFiles) && pre.mkvFiles.length > 0) {
+        this.state.discEjected = true;
+        this._log(`Using ${pre.mkvFiles.length} pre-extracted track(s)`);
+        this._setProgress('Step 3 of 4', 'Transcoding', 44, true);
+      } else {
+        if (selectedIds.length > 0) {
+          for (let tIdx = 0; tIdx < selectedIds.length; tIdx++) {
+            if (this.cancelled) throw new Error('Rip cancelled.');
+            const tid = String(selectedIds[tIdx]);
+            const basePct = (tIdx / selectedIds.length) * 40;
+            const spanPct = 40 / selectedIds.length;
+            const tvMkvArgs = ['-r', '--progress=-same'];
+            if (scanMinLen > 0) tvMkvArgs.push(`--minlength=${scanMinLen}`);
+            tvMkvArgs.push('mkv', 'disc:0', tid, tempDir);
+            this._setProgress(`Step 1 of 4 • Track ${tIdx + 1}/${selectedIds.length}`, 'Reading Disc', Math.max(2, basePct), true);
+            this._log(`MakeMKV (Title #${tid}) -> ${tempDir}`);
+            const mkvRes = await this._spawnTracked(tools.makemkv, tvMkvArgs, (line) => {
+              if (line.startsWith('PRGV:')) {
+                const p = line.slice(5).split(',').map(Number);
+                if (p.length >= 3 && p[2] > 0) {
+                  this._setProgress(`Step 1 of 4 • Track ${tIdx + 1}/${selectedIds.length}`, 'Reading Disc', basePct + (p[1] / p[2]) * spanPct);
+                }
+              } else if (line.startsWith('MSG:')) {
+                const m = line.match(/"([^"]+)"/);
+                if (m) this._log(m[1]);
+              }
+            });
+            if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : `MakeMKV extraction failed on Title #${tid}.`);
+          }
+        } else {
+          this._setProgress('Step 1 of 4', 'Reading Disc', 2, true);
           const tvMkvArgs = ['-r', '--progress=-same'];
-          if (scanMinLen > 0) tvMkvArgs.push(`--minlength=${scanMinLen}`);
-          tvMkvArgs.push('mkv', 'disc:0', tid, tempDir);
-          this._setProgress(`Step 1 of 4 • Track ${tIdx + 1}/${selectedIds.length}`, 'Reading Disc', Math.max(2, basePct), true);
-          this._log(`MakeMKV (Title #${tid}) -> ${tempDir}`);
+          if (tvFilter !== '3') tvMkvArgs.push('--minlength=300');
+          tvMkvArgs.push('mkv', 'disc:0', 'all', tempDir);
           const mkvRes = await this._spawnTracked(tools.makemkv, tvMkvArgs, (line) => {
             if (line.startsWith('PRGV:')) {
               const p = line.slice(5).split(',').map(Number);
               if (p.length >= 3 && p[2] > 0) {
-                this._setProgress(`Step 1 of 4 • Track ${tIdx + 1}/${selectedIds.length}`, 'Reading Disc', basePct + (p[1] / p[2]) * spanPct);
+                this._setProgress('Step 1 of 4', 'Reading Disc', (p[1] / p[2]) * 40);
               }
             } else if (line.startsWith('MSG:')) {
               const m = line.match(/"([^"]+)"/);
               if (m) this._log(m[1]);
             }
           });
-          if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : `MakeMKV extraction failed on Title #${tid}.`);
+          if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : 'MakeMKV extraction failed.');
         }
-      } else {
-        this._setProgress('Step 1 of 4', 'Reading Disc', 2, true);
-        const tvMkvArgs = ['-r', '--progress=-same'];
-        if (tvFilter !== '3') tvMkvArgs.push('--minlength=300');
-        tvMkvArgs.push('mkv', 'disc:0', 'all', tempDir);
-        const mkvRes = await this._spawnTracked(tools.makemkv, tvMkvArgs, (line) => {
-          if (line.startsWith('PRGV:')) {
-            const p = line.slice(5).split(',').map(Number);
-            if (p.length >= 3 && p[2] > 0) {
-              this._setProgress('Step 1 of 4', 'Reading Disc', (p[1] / p[2]) * 40);
-            }
-          } else if (line.startsWith('MSG:')) {
-            const m = line.match(/"([^"]+)"/);
-            if (m) this._log(m[1]);
-          }
-        });
-        if (!mkvRes.ok) throw new Error(mkvRes.cancelled ? 'Rip cancelled.' : 'MakeMKV extraction failed.');
-      }
 
-      this._setProgress('Step 2 of 4', 'Ejecting Disc', 42, true);
-      await this._ejectDisc();
-      this.state.discEjected = true;
-      this._emitState(true);
+        this._setProgress('Step 2 of 4', 'Ejecting Disc', 42, true);
+        await this._ejectDisc();
+        this.state.discEjected = true;
+        this._emitState(true);
+      }
 
       const mkvFiles = fs.readdirSync(tempDir)
         .filter(f => f.toLowerCase().endsWith('.mkv'))

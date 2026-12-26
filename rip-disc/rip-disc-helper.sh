@@ -109,6 +109,24 @@ kill_rippers() {
     echo "Stopped ripper processes."
 }
 
+kill_makemkv() {
+    # Terminate only MakeMKV processes (used when cancelling a queued pre-extraction
+    # while HandBrakeCLI is actively transcoding another disc).
+    local target_user="${1:-kiosk}"
+    local run_pkill=(pkill)
+    if command -v aa-exec >/dev/null 2>&1; then
+        run_pkill=(aa-exec -p unconfined -- pkill)
+    fi
+    if id "${target_user}" >/dev/null 2>&1; then
+        "${run_pkill[@]}" -9 -u "${target_user}" -x makemkvcon >/dev/null 2>&1 || true
+        "${run_pkill[@]}" -9 -u "${target_user}" -x mmccextr >/dev/null 2>&1 || true
+    else
+        "${run_pkill[@]}" -9 -x makemkvcon >/dev/null 2>&1 || true
+        "${run_pkill[@]}" -9 -x mmccextr >/dev/null 2>&1 || true
+    fi
+    echo "Stopped MakeMKV processes."
+}
+
 case "${ACTION}" in
     install-makemkv)
         install_makemkv
@@ -129,8 +147,11 @@ case "${ACTION}" in
     kill-rippers)
         kill_rippers "${2:-kiosk}"
         ;;
+    kill-makemkv)
+        kill_makemkv "${2:-kiosk}"
+        ;;
     *)
-        echo "Usage: $0 {install-makemkv|install-handbrake|install-all|eject-disc|move-to-library <src.mkv> <dest_dir>|kill-rippers [user]}" >&2
+        echo "Usage: $0 {install-makemkv|install-handbrake|install-all|eject-disc|move-to-library <src.mkv> <dest_dir>|kill-rippers [user]|kill-makemkv [user]}" >&2
         exit 1
         ;;
 esac
