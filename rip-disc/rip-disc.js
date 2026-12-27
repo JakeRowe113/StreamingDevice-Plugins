@@ -128,6 +128,7 @@
             ['reading', 'ejecting', 'transcoding', 'moving', 'cleaning'].forEach(p => {
                 document.body.classList.remove(`rip-phase-${p}`);
             });
+            document.body.classList.remove('rip-disc-active', 'rip-queue-reading');
         }
 
         // Auto-focus & select input on text steps if using keyboard/mouse
@@ -882,9 +883,13 @@
         if (eyeEl && eyebrow) eyeEl.textContent = eyebrow;
         if (titleEl && title) titleEl.textContent = title;
         const phase = inferRipPhase(eyebrow, title);
+        const isQueueReading = Boolean(currentQueuedJob && currentQueuedJob.status === 'reading');
+        const isDiscActive = phase === 'reading' || phase === 'ejecting' || isQueueReading;
         ['reading', 'ejecting', 'transcoding', 'moving', 'cleaning'].forEach(p => {
             document.body.classList.toggle(`rip-phase-${p}`, p === phase);
         });
+        document.body.classList.toggle('rip-disc-active', isDiscActive);
+        document.body.classList.toggle('rip-queue-reading', isQueueReading);
         if (typeof pct === 'number' && Number.isFinite(pct)) {
             const clamped = Math.max(0, Math.min(100, pct));
             if (pctEl) pctEl.textContent = `${clamped.toFixed(1)}%`;

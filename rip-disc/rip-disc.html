@@ -287,12 +287,19 @@
             opacity: 0.26;
         }
 
-        /* Dramatic low-angle 3D vinyl turntable spanning wide across the lower screen */
+        /* Dramatic low-angle 3D vinyl turntable spanning wide across the lower screen
+           Only visible during ripping when an optical disc is actively reading or ejecting
+           (either Disc #1 reading/ejecting, or Disc #2 pre-reading in parallel). */
         body.state-ripping .turntable-rig {
             margin-top: calc(100vh - 460px);
             width: min(1240px, 98vw);
             height: min(1240px, 98vw);
-            transform: rotateX(74deg) translateZ(0);
+            transform: rotateX(74deg) translateY(140px) scale(0.92);
+            opacity: 0;
+        }
+
+        body.state-ripping.rip-disc-active .turntable-rig {
+            transform: rotateX(74deg) translateY(0) translateZ(0);
             opacity: 1;
         }
 
@@ -368,11 +375,23 @@
         }
 
         body.state-ripping.rip-phase-reading .phase-reading,
+        body.state-ripping.rip-queue-reading .phase-reading,
         body.state-ripping.rip-phase-ejecting .phase-ejecting,
         body.state-ripping.rip-phase-transcoding .phase-transcoding,
         body.state-ripping.rip-phase-moving .phase-moving,
         body.state-ripping.rip-phase-cleaning .phase-cleaning {
             opacity: 1;
+        }
+
+        /* When Disc #2 is pre-reading in parallel with Disc #1 transcoding/moving/cleaning,
+           keep the lower orb & 3D disc rim optical cyan so both jobs read clearly at a glance. */
+        body.state-ripping.rip-queue-reading .orb-2 {
+            opacity: 0.62;
+            background: radial-gradient(circle, rgba(56, 189, 248, 0.72), rgba(34, 211, 238, 0.32) 55%, transparent 72%);
+        }
+        body.state-ripping.rip-queue-reading .turntable-edge {
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(56, 189, 248, 0.48) 50%, rgba(12, 12, 16, 0.95));
+            box-shadow: 0 18px 40px rgba(0, 0, 0, 0.9), 0 0 52px rgba(56, 189, 248, 0.42);
         }
 
         /* --- 1. READING DISC: Optical cyan laser sweep & track rings --- */
@@ -512,13 +531,6 @@
             opacity: 0.6;
             background: radial-gradient(circle, rgba(16, 185, 129, 0.68), rgba(74, 222, 128, 0.3) 55%, transparent 72%);
             animation-duration: 6.5s;
-        }
-        body.state-ripping.rip-phase-moving .turntable-rig {
-            opacity: 0.55;
-        }
-        body.state-ripping.rip-phase-moving .turntable-edge {
-            background: linear-gradient(180deg, rgba(134, 239, 172, 0.32), rgba(74, 222, 128, 0.52) 50%, rgba(10, 18, 14, 0.95));
-            box-shadow: 0 18px 40px rgba(0, 0, 0, 0.9), 0 0 60px rgba(74, 222, 128, 0.45);
         }
         body.state-ripping.rip-phase-moving .progress-fill {
             background: linear-gradient(90deg, #10b981, #4ade80, #86efac);
