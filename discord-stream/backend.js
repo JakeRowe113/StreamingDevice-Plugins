@@ -1,110 +1,104 @@
 /**
- * discord-stream/backend.js (v3.0.0 — Vesktop Desktop Edition)
- * Launches and manages the native Linux Discord desktop client (Vesktop via
- * Flatpak `dev.vencord.Vesktop`, installed only when this plugin is installed).
+ * discord-stream/backend.js (v2.0.0)
+ * Clean, gesture-safe main-process backend for Discord Stream.
  *
- * - Native Linux PipeWire full-screen + system audio sharing (built into Vesktop)
- * - Native USB mic & camera support
- * - Native draggable/resizable Discord Call Popout (auto-pinned above fullscreen TV)
- * - Compact draggable floating pill to switch cleanly between Discord and TV apps
+ * Flow:
+ * 1. Runs https://discord.com/app quietly in a persistent background window
+ *    (partition: persist:discord-stream, backgroundThrottling: false).
+ * 2. connectChannel({ guildId, channelId, autoStream }):
+ *    - Prepares PipeWire echo-free audio bridge BEFORE starting Go Live.
+ *    - Joins the Voice Channel via joinChannel().
+ *    - If autoStream is true, invokes clickShareScreenNow() in a fresh
+ *      executeJavaScript(..., true) user-gesture call so Chromium's
+ *      getDisplayMedia() succeeds immediately with Electron's desktopCapturer.
+ * 3. Manages the floating Call & Cameras Flyout whenever inVoice && !docked.
  */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile, spawn } = require('child_process');
-const { BrowserWindow } = require('electron');
+const { BrowserWindow, session, desktopCapturer } = require('electron');
+const { SystemAudioBridge, SOURCE_DESC } = require('./audio-bridge');
 
-const FLATPAK_ID = 'dev.vencord.Vesktop';
-const FLATHUB_URL = 'https://dl.flathub.org/repo/flathub.flatpakrepo';
-const FLATPAK_OVERRIDES = [
-  '--socket=x11',
-  '--socket=pulseaudio',
-  '--filesystem=xdg-run/pipewire-0',
-  '--device=all'
-];
+const PARTITION = 'persist:discord-stream';
+const DISCORD_URL = 'https://discord.com/app';
+const CONFIG_PATH = path.join(os.homedir(), '.config', 'streaming-device', 'discord-stream.json');
+const CHROME_LINUX_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-function execCmd(bin, args, timeout = 5000) {
-  return new Promise((resolve) => {
-    execFile(bin, args, { timeout }, (err, stdout, stderr) => {
-      resolve({
-        ok: !err,
-        stdout: (stdout || '').toString(),
-        stderr: (stderr || '').toString()
-      });
-    });
-  });
-}
+const DEFAULT_CONFIG = {
+  resolution: 1080,
+  fps: 30,
+  includeAudio: true,
+  echoFree: true,
+  micDeviceId: '',
+  camDeviceId: '',
+  lastGuildId: '',
+  lastChannelId: '',
+  lastChannelName: ''
+};
 
-function isFlatpakInstalledSync(appId) {
+function loadConfig() {
   try {
-    if (fs.existsSync(path.join(os.homedir(), '.local', 'share', 'flatpak', 'app', appId))) return 'user';
-    if (fs.existsSync(path.join('/var/lib/flatpak/app', appId))) return 'system';
+    if (fs.existsSync(CONFIG_PATH)) {
+      return Object.assign({}, DEFAULT_CONFIG, JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')));
+    }
   } catch (e) {}
-  return null;
+  return Object.assign({}, DEFAULT_CONFIG);
 }
 
-function buildSessionEnv() {
-  const env = Object.assign({}, process.env);
-  if (!env.DISPLAY) env.DISPLAY = ':0';
-  if (!env.XAUTHORITY) {
-    const homeXauth = path.join(os.homedir(), '.Xauthority');
-    if (fs.existsSync(homeXauth)) env.XAUTHORITY = homeXauth;
-  }
-  if (!env.XDG_RUNTIME_DIR && typeof process.getuid === 'function') {
-    const rtDir = `/run/user/${process.getuid()}`;
-    if (fs.existsSync(rtDir)) env.XDG_RUNTIME_DIR = rtDir;
-  }
-  if (!env.DBUS_SESSION_BUS_ADDRESS && env.XDG_RUNTIME_DIR && fs.existsSync(`${env.XDG_RUNTIME_DIR}/bus`)) {
-    env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${env.XDG_RUNTIME_DIR}/bus`;
-  }
-  return env;
-}
-
-async function detectDesktopClient() {
-  const fpScope = isFlatpakInstalledSync(FLATPAK_ID);
-  if (fpScope) {
-    return {
-      installed: true,
-      kind: 'flatpak',
-      scope: fpScope,
-      label: `Vesktop (Flatpak ${fpScope})`,
-      bin: 'flatpak',
-      args: ['run', fpScope === 'system' ? '--system' : '--user', FLATPAK_ID]
-    };
-  }
-  const vesktopBin = await execCmd('which', ['vesktop'], 2500);
-  if (vesktopBin.ok && vesktopBin.stdout.trim()) {
-    return { installed: true, kind: 'native', label: 'Vesktop', bin: vesktopBin.stdout.trim().split('\n')[0], args: [] };
-  }
-  const discordBin = await execCmd('which', ['discord'], 2500);
-  if (discordBin.ok && discordBin.stdout.trim()) {
-    return { installed: true, kind: 'native', label: 'Discord', bin: discordBin.stdout.trim().split('\n')[0], args: [] };
-  }
-  return { installed: false, kind: 'none', label: 'Not Installed', bin: '', args: [] };
+function saveConfig(cfg) {
+  try {
+    fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  } catch (e) {}
 }
 
 function init(hostApi) {
-  let proc = null;
+  const audioBridge = new SystemAudioBridge();
+  let config = loadConfig();
+  let discordWin = null;
+  let popoutWin = null;
   let flyoutWin = null;
-  let pollTimer = null;
-  let installing = false;
-  let launchGraceUntil = 0;
+  let docked = false;
+  let flyoutExpanded = false;
+  let lastDockRect = null;
+  let sessionConfigured = false;
+  let audioBridgeReady = false;
+  let audioBridgeError = '';
+  let hwSinkDesc = '';
 
   let state = {
-    installed: false,
-    installing: false,
-    clientLabel: 'Checking...',
-    running: false,
-    focusedOnDiscord: false,
-    popoutOpen: false,
-    lastMessage: ''
+    windowCreated: false,
+    loading: false,
+    docked: false,
+    flyoutVisible: false,
+    flyoutExpanded: false,
+    loggedIn: false,
+    inVoice: false,
+    channelName: '',
+    guildName: '',
+    streaming: false,
+    muted: false,
+    deafened: false,
+    cameraOn: false,
+    activeCameras: 0,
+    audioAttached: false,
+    audioBridgeReady: false,
+    audioBridgeError: '',
+    lastError: '',
+    config: Object.assign({}, config)
   };
 
-  function getMainWin() {
-    return typeof hostApi.getMainWindow === 'function' ? hostApi.getMainWindow() : null;
+  function hasLivePopout() {
+    return Boolean(popoutWin && !popoutWin.isDestroyed());
   }
 
   function broadcastState() {
+    state.docked = docked;
+    state.flyoutExpanded = flyoutExpanded;
+    state.flyoutVisible = Boolean((state.inVoice || state.streaming || hasLivePopout()) && !docked);
+    state.audioBridgeReady = audioBridgeReady;
+    state.audioBridgeError = audioBridgeError;
+    state.config = Object.assign({}, config);
     const snap = Object.assign({}, state);
     hostApi.sendToMain('discord-stream-state', snap);
     if (flyoutWin && !flyoutWin.isDestroyed()) {
@@ -112,26 +106,115 @@ function init(hostApi) {
     }
   }
 
-  function pinAboveKiosk(win) {
+  function pushConfigToDiscord() {
+    if (!discordWin || discordWin.isDestroyed()) return;
+    try {
+      discordWin.webContents.setAudioMuted(false);
+      discordWin.webContents.send('discord-stream-config-update', Object.assign({}, config, {
+        audioSourceLabel: SOURCE_DESC,
+        hwSinkDesc
+      }));
+    } catch (e) {}
+  }
+
+  function configureSession() {
+    if (sessionConfigured) return;
+    sessionConfigured = true;
+    const ses = session.fromPartition(PARTITION);
+
+    const ALLOWED_PERMS = new Set([
+      'media',
+      'mediaKeySystem',
+      'display-capture',
+      'audioCapture',
+      'videoCapture',
+      'speaker-selection',
+      'notifications',
+      'clipboard-read',
+      'clipboard-sanitized-write',
+      'fullscreen'
+    ]);
+
+    ses.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(ALLOWED_PERMS.has(permission));
+    });
+    ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMS.has(permission));
+
+    ses.setDisplayMediaRequestHandler(async (_request, callback) => {
+      try {
+        const sources = await desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: { width: 0, height: 0 }
+        });
+        const primary = sources && sources[0];
+        if (!primary) {
+          state.lastError = 'No X11 screen source available for capture.';
+          broadcastState();
+          callback({});
+          return;
+        }
+        callback({ video: primary });
+      } catch (err) {
+        state.lastError = err.message || 'Display capture failed';
+        broadcastState();
+        callback({});
+      }
+    });
+  }
+
+  function getMainContentBounds() {
+    const mainWin = typeof hostApi.getMainWindow === 'function' ? hostApi.getMainWindow() : null;
+    if (!mainWin || mainWin.isDestroyed()) return { x: 0, y: 0, width: 1280, height: 720 };
+    return mainWin.getContentBounds();
+  }
+
+  function computeAbsoluteBounds(rect) {
+    if (!rect) return null;
+    const cb = getMainContentBounds();
+    return {
+      x: Math.round(cb.x + Math.max(0, Number(rect.x) || 0)),
+      y: Math.round(cb.y + Math.max(0, Number(rect.y) || 0)),
+      width: Math.max(320, Math.round(Number(rect.width) || cb.width)),
+      height: Math.max(240, Math.round(Number(rect.height) || cb.height))
+    };
+  }
+
+  function pinAboveKiosk(win, focus = false) {
     if (!win || win.isDestroyed()) return;
     try {
       win.setAlwaysOnTop(true, 'screen-saver');
       if (typeof win.setVisibleOnAllWorkspaces === 'function') {
         win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
       }
-      win.showInactive();
+      if (focus) win.show();
+      else win.showInactive();
       if (typeof win.moveTop === 'function') win.moveTop();
     } catch (e) {}
   }
 
-  function ensureFlyout() {
+  async function runDiscordAction(actionName, arg) {
+    if (!discordWin || discordWin.isDestroyed()) {
+      return { ok: false, message: 'Discord is still starting up.' };
+    }
+    try {
+      const argCode = arg === undefined ? '' : JSON.stringify(arg);
+      const res = await discordWin.webContents.executeJavaScript(
+        `window.__sdDiscordActions && typeof window.__sdDiscordActions[${JSON.stringify(actionName)}] === 'function' ? window.__sdDiscordActions[${JSON.stringify(actionName)}](${argCode}) : { ok: false, message: 'Discord is still loading.' }`,
+        true
+      );
+      return res || { ok: false, message: 'Action unavailable.' };
+    } catch (err) {
+      return { ok: false, message: err.message || 'Could not trigger Discord action.' };
+    }
+  }
+
+  function ensureFlyoutWindow() {
     if (flyoutWin && !flyoutWin.isDestroyed()) return flyoutWin;
-    const mainWin = getMainWin();
-    const cb = (mainWin && !mainWin.isDestroyed()) ? mainWin.getContentBounds() : { x: 0, y: 0, width: 1280, height: 720 };
+    const cb = getMainContentBounds();
     const win = new BrowserWindow({
-      width: 242,
+      width: 248,
       height: 44,
-      x: Math.round(cb.x + cb.width - 258),
+      x: Math.round(cb.x + cb.width - 264),
       y: Math.round(cb.y + 16),
       show: false,
       frame: false,
@@ -153,310 +236,538 @@ function init(hostApi) {
     }
     win.loadFile(path.join(__dirname, 'discord-flyout.html')).catch(() => {});
     win.once('ready-to-show', () => {
-      if (state.running) pinAboveKiosk(win);
+      if ((state.inVoice || state.streaming || hasLivePopout()) && !docked) syncFlyoutAndPipLayout();
     });
     win.webContents.on('did-finish-load', () => {
       try { win.webContents.send('discord-stream-state', Object.assign({}, state)); } catch (e) {}
-      if (state.running) pinAboveKiosk(win);
+      if ((state.inVoice || state.streaming || hasLivePopout()) && !docked) syncFlyoutAndPipLayout();
     });
     win.on('closed', () => { flyoutWin = null; });
     flyoutWin = win;
     return win;
   }
 
-  function hideFlyout() {
-    if (flyoutWin && !flyoutWin.isDestroyed()) {
-      try { flyoutWin.hide(); } catch (e) {}
-    }
-  }
-
-  async function checkRunningProcess() {
-    if (proc && proc.exitCode === null) return true;
-    const fpPs = await execCmd('flatpak', ['ps', '--columns=application'], 2500);
-    if (fpPs.ok && fpPs.stdout.includes(FLATPAK_ID)) return true;
-    const pg = await execCmd('pgrep', ['-f', 'vesktop|/Discord'], 2000);
-    return Boolean(pg.ok && pg.stdout.trim());
-  }
-
-  async function pinDiscordPopoutWindows() {
-    // Automatically keep any native Discord / Vesktop "Popout" cameras window pinned above fullscreen TV apps
-    const res = await execCmd('wmctrl', ['-l'], 2000);
-    if (!res.ok || !res.stdout) return false;
-    let foundPopout = false;
-    for (const line of res.stdout.split('\n')) {
-      if (!line.trim()) continue;
-      if (/\bpopout\b/i.test(line)) {
-        const wid = line.trim().split(/\s+/)[0];
-        if (wid) {
-          foundPopout = true;
-          await execCmd('wmctrl', ['-i', '-r', wid, '-b', 'add,above'], 1500);
-        }
+  function syncFlyoutAndPipLayout() {
+    const shouldShowFlyout = Boolean((state.inVoice || state.streaming || hasLivePopout()) && !docked);
+    if (!shouldShowFlyout) {
+      flyoutExpanded = false;
+      if (flyoutWin && !flyoutWin.isDestroyed()) {
+        try { flyoutWin.hide(); } catch (e) {}
       }
-    }
-    return foundPopout;
-  }
-
-  async function focusVesktopWindow() {
-    const mainWin = getMainWin();
-    if (mainWin && !mainWin.isDestroyed()) {
-      try {
-        mainWin.setAlwaysOnTop(false);
-        mainWin.setKiosk(false);
-        mainWin.hide();
-      } catch (e) {}
-    }
-    let ok = (await execCmd('wmctrl', ['-a', 'Vesktop'], 2000)).ok;
-    if (!ok) ok = (await execCmd('wmctrl', ['-a', 'Discord'], 2000)).ok;
-    if (!ok) {
-      await execCmd('xdotool', ['search', '--name', 'Vesktop|Discord', 'windowactivate'], 2000);
-    }
-    state.focusedOnDiscord = true;
-    if (state.running) pinAboveKiosk(ensureFlyout());
-    broadcastState();
-  }
-
-  async function focusTvWindow() {
-    // Minimize/lower main Vesktop window while keeping any popped-out Cameras window visible on top!
-    const res = await execCmd('wmctrl', ['-l'], 2000);
-    if (res.ok && res.stdout) {
-      for (const line of res.stdout.split('\n')) {
-        if (!line.trim()) continue;
-        if (/(vesktop|discord)/i.test(line) && !/\bpopout\b/i.test(line)) {
-          const wid = line.trim().split(/\s+/)[0];
-          if (wid) {
-            await execCmd('xdotool', ['windowminimize', wid], 1500);
-          }
-        }
+      if (!docked && discordWin && !discordWin.isDestroyed()) {
+        try {
+          discordWin.setAlwaysOnTop(false);
+          discordWin.hide();
+        } catch (e) {}
       }
+      return;
     }
-    const mainWin = getMainWin();
-    if (mainWin && !mainWin.isDestroyed()) {
-      try {
-        mainWin.setAlwaysOnTop(false);
-        mainWin.show();
-        mainWin.setKiosk(true);
-        mainWin.focus();
-      } catch (e) {}
-    }
-    await pinDiscordPopoutWindows();
-    state.focusedOnDiscord = false;
-    if (state.running) pinAboveKiosk(ensureFlyout());
-    broadcastState();
-  }
 
-  async function refreshStatus() {
-    const info = await detectDesktopClient();
-    const wasRunning = state.running;
-    const isRunning = (await checkRunningProcess()) || (Date.now() < launchGraceUntil);
-    state.installed = info.installed;
-    state.clientLabel = info.label;
-    state.running = isRunning;
-    state.installing = installing;
+    const fWin = ensureFlyoutWindow();
+    const fBounds = fWin.getBounds();
 
-    if (isRunning) {
-      state.popoutOpen = await pinDiscordPopoutWindows();
-      pinAboveKiosk(ensureFlyout());
+    if (flyoutExpanded) {
+      try { fWin.setSize(380, 50, false); } catch (e) {}
+      pinAboveKiosk(fWin, false);
+
+      if (hasLivePopout()) {
+        pinAboveKiosk(popoutWin, false);
+      } else {
+        // Trigger Discord's own native Pop Out cameras window
+        runDiscordAction('openNativePopout').catch(() => {});
+      }
     } else {
-      state.focusedOnDiscord = false;
-      state.popoutOpen = false;
-      hideFlyout();
-      if (wasRunning) {
-        const mainWin = getMainWin();
-        if (mainWin && !mainWin.isDestroyed()) {
-          try { mainWin.show(); mainWin.focus(); } catch (e) {}
-        }
+      try { fWin.setSize(248, 44, false); } catch (e) {}
+      pinAboveKiosk(fWin, false);
+
+      if (hasLivePopout()) {
+        try {
+          popoutWin.setAlwaysOnTop(false);
+          popoutWin.hide();
+        } catch (e) {}
       }
     }
-    broadcastState();
-    return Object.assign({}, state);
+    void fBounds;
   }
 
-  async function openDiscord() {
-    const info = await detectDesktopClient();
-    if (!info.installed) {
-      return { ok: false, needsInstall: true, message: 'Vesktop is not installed yet. Click Install Discord (Vesktop) first.' };
-    }
-
-    const already = await checkRunningProcess();
-    if (already) {
-      await focusVesktopWindow();
-      return { ok: true, state: Object.assign({}, state) };
-    }
-
-    const mainWin = getMainWin();
-    if (mainWin && !mainWin.isDestroyed()) {
-      try {
-        mainWin.setAlwaysOnTop(false);
-        mainWin.setKiosk(false);
-        mainWin.hide();
-      } catch (e) {}
-    }
-
-    const logDir = path.join(os.homedir(), '.config', 'streaming-device');
-    const logPath = path.join(logDir, 'discord-stream.log');
-    try { fs.mkdirSync(logDir, { recursive: true, mode: 0o700 }); } catch (e) {}
-
-    let stderrBuf = '';
-    const child = spawn(info.bin, info.args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true,
-      env: buildSessionEnv()
-    });
-    const appendLog = (chunk) => {
-      const txt = chunk.toString('utf8');
-      stderrBuf = (stderrBuf + txt).slice(-1200);
-      try { fs.appendFileSync(logPath, txt); } catch (e) {}
-    };
-    if (child.stdout) child.stdout.on('data', appendLog);
-    if (child.stderr) child.stderr.on('data', appendLog);
-    child.unref();
-    proc = child;
-    launchGraceUntil = Date.now() + 5000;
-
-    child.on('error', (err) => {
-      launchGraceUntil = 0;
-      state.lastMessage = `Failed to launch ${info.label}: ${err.message}`;
-      if (proc === child) proc = null;
-      refreshStatus().catch(() => {});
-    });
-
-    child.on('exit', (code) => {
-      if (proc === child) proc = null;
-      if (code && code !== 0) {
-        launchGraceUntil = 0;
-        const tail = stderrBuf.trim().split('\n').filter(Boolean).slice(-2).join(' | ');
-        state.lastMessage = tail || `${info.label} exited with code ${code} (see ~/.config/streaming-device/discord-stream.log)`;
-        hostApi.showSystemToast({
-          eyebrow: 'Discord Stream',
-          title: 'Failed to Launch Discord',
-          body: state.lastMessage,
-          type: 'error',
-          durationMs: 7000
-        });
+  function syncDockedBounds() {
+    if (docked) {
+      if (!discordWin || discordWin.isDestroyed() || !lastDockRect) return;
+      const b = computeAbsoluteBounds(lastDockRect);
+      if (b) {
+        try { discordWin.setBounds(b, false); } catch (e) {}
       }
-      setTimeout(() => refreshStatus().catch(() => {}), 600);
-    });
-
-    state.running = true;
-    state.focusedOnDiscord = true;
-    state.lastMessage = '';
-    pinAboveKiosk(ensureFlyout());
-    broadcastState();
-
-    // Give Vesktop a couple seconds to map its window, then ensure switcher pill stays on top
-    [1500, 3500].forEach((ms) => {
-      setTimeout(() => {
-        if (state.running) pinAboveKiosk(ensureFlyout());
-      }, ms);
-    });
-
-    return { ok: true, state: Object.assign({}, state) };
+    } else {
+      syncFlyoutAndPipLayout();
+    }
   }
 
-  async function quitDiscord() {
-    await execCmd('flatpak', ['kill', FLATPAK_ID], 4000);
-    await execCmd('pkill', ['-f', 'vesktop'], 2500);
-    if (proc) {
-      try { process.kill(-proc.pid, 'SIGTERM'); } catch (e) {
-        try { proc.kill('SIGTERM'); } catch (e2) {}
-      }
-      proc = null;
-    }
-    state.running = false;
-    state.focusedOnDiscord = false;
-    state.popoutOpen = false;
-    hideFlyout();
-    const mainWin = getMainWin();
-    if (mainWin && !mainWin.isDestroyed()) {
-      try {
-        mainWin.setAlwaysOnTop(false);
-        mainWin.show();
-        mainWin.setKiosk(true);
-        mainWin.focus();
-      } catch (e) {}
-    }
+  function hideDiscordWindow() {
+    docked = false;
+    syncFlyoutAndPipLayout();
     broadcastState();
-    return { ok: true, state: Object.assign({}, state) };
   }
 
-  async function installVesktop() {
-    if (installing) return { ok: false, message: 'Install already in progress...' };
-    installing = true;
-    state.installing = true;
-    state.lastMessage = 'Installing Vesktop from Flathub...';
-    broadcastState();
-    try {
-      const fpCheck = await execCmd('which', ['flatpak'], 3000);
-      if (!fpCheck.ok || !fpCheck.stdout.trim()) {
-        return { ok: false, message: 'Flatpak is not installed on this system. Run "sudo apt install -y flatpak" first.' };
+  function ensureDiscordWindow() {
+    if (discordWin && !discordWin.isDestroyed()) return discordWin;
+    configureSession();
+
+    const win = new BrowserWindow({
+      width: 1120,
+      height: 720,
+      show: false,
+      frame: false,
+      skipTaskbar: true,
+      resizable: false,
+      movable: false,
+      backgroundColor: '#1e1f22',
+      webPreferences: {
+        partition: PARTITION,
+        preload: path.join(__dirname, 'discord-preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+        backgroundThrottling: false
       }
-      await execCmd('flatpak', ['--user', 'remote-add', '--if-not-exists', 'flathub', FLATHUB_URL], 45000);
-      const inst = await execCmd('flatpak', ['--user', 'install', '-y', '--noninteractive', 'flathub', FLATPAK_ID], 900000);
-      if (!inst.ok) {
-        state.lastMessage = (inst.stderr || inst.stdout || 'Flatpak install failed.').trim().split('\n').slice(-2).join(' ');
-        return { ok: false, message: state.lastMessage };
+    });
+
+    win.webContents.setUserAgent(CHROME_LINUX_UA);
+    win.webContents.setAudioMuted(false);
+
+    win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+      const u = String(url || '');
+      const fn = String(frameName || '');
+      // Allow Discord's native Call / Cameras Popout window!
+      // IMPORTANT: Do NOT override webPreferences here so window.opener stays intact
+      // and Discord's React PopoutWindow renders all live camera tiles natively.
+      if (!u || u === 'about:blank' || /discord\.com\/popout/i.test(u) || /popout/i.test(fn)) {
+        const cb = getMainContentBounds();
+        const panelW = Math.min(460, Math.max(360, Math.round(cb.width * 0.32)));
+        const popH = Math.min(520, Math.max(300, Math.round(cb.height * 0.58)));
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: panelW,
+            height: popH,
+            x: Math.round(cb.x + cb.width - panelW - 16),
+            y: Math.round(cb.y + 72),
+            frame: true,
+            autoHideMenuBar: true,
+            alwaysOnTop: true,
+            skipTaskbar: true,
+            resizable: true,
+            movable: true,
+            backgroundColor: '#1e1f22'
+          }
+        };
       }
-      await execCmd('flatpak', ['--user', 'override', FLATPAK_ID, ...FLATPAK_OVERRIDES], 10000);
-      state.lastMessage = 'Vesktop installed!';
-      await refreshStatus();
-      return { ok: true, state: Object.assign({}, state) };
-    } finally {
-      installing = false;
-      state.installing = false;
+      if (/^https:\/\/(discord\.com|discordapp\.com)/i.test(u)) {
+        win.loadURL(u).catch(() => {});
+      }
+      return { action: 'deny' };
+    });
+
+    win.webContents.on('did-create-window', (childWin) => {
+      if (popoutWin && !popoutWin.isDestroyed() && popoutWin !== childWin) {
+        try { popoutWin.destroy(); } catch (e) {}
+      }
+      popoutWin = childWin;
+      flyoutExpanded = true;
+      try { childWin.setMenuBarVisibility(false); } catch (e) {}
+      pinAboveKiosk(childWin, false);
+      childWin.once('ready-to-show', () => {
+        if (!docked) pinAboveKiosk(childWin, false);
+      });
+      // Re-assert top stacking briefly while X11 finishes mapping the new popout window
+      [300, 900, 1800].forEach((ms) => {
+        setTimeout(() => {
+          if (popoutWin === childWin && !childWin.isDestroyed() && flyoutExpanded && !docked) {
+            pinAboveKiosk(childWin, false);
+          }
+        }, ms);
+      });
+      childWin.on('closed', () => {
+        if (popoutWin === childWin) popoutWin = null;
+        flyoutExpanded = false;
+        syncFlyoutAndPipLayout();
+        broadcastState();
+      });
+      syncFlyoutAndPipLayout();
       broadcastState();
-    }
+    });
+
+    win.webContents.on('did-start-loading', () => {
+      state.loading = true;
+      broadcastState();
+    });
+
+    const checkUrlLoggedIn = () => {
+      if (!win || win.isDestroyed()) return;
+      const url = win.webContents.getURL() || '';
+      const isChannels = /discord\.com\/channels\//i.test(url);
+      if (isChannels && !state.loggedIn) {
+        state.loggedIn = true;
+        broadcastState();
+      } else if (/discord\.com\/(login|register)/i.test(url) && state.loggedIn) {
+        state.loggedIn = false;
+        broadcastState();
+      }
+    };
+
+    win.webContents.on('did-finish-load', () => {
+      state.loading = false;
+      pushConfigToDiscord();
+      checkUrlLoggedIn();
+      broadcastState();
+    });
+
+    win.webContents.on('did-navigate', () => {
+      checkUrlLoggedIn();
+    });
+
+    win.webContents.on('did-navigate-in-page', () => {
+      checkUrlLoggedIn();
+    });
+
+    win.on('closed', () => {
+      discordWin = null;
+      docked = false;
+      flyoutExpanded = false;
+      state.windowCreated = false;
+      state.inVoice = false;
+      state.streaming = false;
+      state.cameraOn = false;
+      syncFlyoutAndPipLayout();
+      audioBridge.teardown().catch(() => {});
+      audioBridgeReady = false;
+      broadcastState();
+    });
+
+    discordWin = win;
+    state.windowCreated = true;
+    state.loading = true;
+    broadcastState();
+    win.loadURL(DISCORD_URL).catch(() => {});
+    return win;
   }
 
-  // Keep switcher pill & popout pinned when mainWindow regains focus
-  const mainWin = getMainWin();
+  async function prepareAudioIfEnabled() {
+    if (!config.includeAudio) {
+      audioBridgeReady = false;
+      audioBridgeError = '';
+      hwSinkDesc = '';
+      pushConfigToDiscord();
+      return;
+    }
+    const res = await audioBridge.ensureReady({ echoFree: Boolean(config.echoFree) });
+    audioBridgeReady = Boolean(res.ok);
+    audioBridgeError = res.ok ? '' : (res.reason || 'Audio bridge unavailable');
+    hwSinkDesc = res.hwSinkDesc || '';
+    pushConfigToDiscord();
+    // Brief settle so Chromium's PipeWire device list sees the new remap-source
+    if (res.ok) await new Promise(r => setTimeout(r, 260));
+  }
+
+  const mainWin = typeof hostApi.getMainWindow === 'function' ? hostApi.getMainWindow() : null;
+  const onMainBoundsChange = () => syncDockedBounds();
   const onMainFocus = () => {
-    if (state.running) {
-      pinDiscordPopoutWindows().catch(() => {});
-      if (flyoutWin && !flyoutWin.isDestroyed()) pinAboveKiosk(flyoutWin);
+    if (!docked && (state.inVoice || state.streaming)) {
+      if (flyoutWin && !flyoutWin.isDestroyed()) pinAboveKiosk(flyoutWin, false);
+      if (flyoutExpanded && popoutWin && !popoutWin.isDestroyed()) pinAboveKiosk(popoutWin, false);
+    }
+  };
+  const onMainNavigate = (_e, url) => {
+    if (docked && !String(url || '').includes('discord-stream.html')) {
+      hideDiscordWindow();
+    } else if (!docked && (state.inVoice || state.streaming)) {
+      setTimeout(onMainFocus, 450);
     }
   };
   if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.on('move', onMainBoundsChange);
+    mainWin.on('resize', onMainBoundsChange);
     mainWin.on('focus', onMainFocus);
+    mainWin.webContents.on('did-start-navigation', onMainNavigate);
     mainWin.webContents.on('did-finish-load', onMainFocus);
   }
 
-  // Background poll every 3s while active
-  refreshStatus().catch(() => {});
-  pollTimer = setInterval(() => {
-    if (state.running) refreshStatus().catch(() => {});
-  }, 3000);
+  // Internal IPC from discord-preload.js
+  hostApi.on('discord-stream-internal-error', (_e, msg) => {
+    if (!msg) return;
+    state.lastError = String(msg);
+    hostApi.showSystemToast({
+      eyebrow: 'Discord Stream',
+      title: 'Stream Notice',
+      body: state.lastError,
+      type: 'error',
+      durationMs: 6000
+    });
+    broadcastState();
+  });
 
-  // IPC handlers
-  hostApi.handle('discord-stream-get-state', async () => await refreshStatus());
-  hostApi.handle('discord-stream-open', async () => await openDiscord());
-  hostApi.handle('discord-stream-focus-tv', async () => { await focusTvWindow(); return { ok: true, state: Object.assign({}, state) }; });
-  hostApi.handle('discord-stream-toggle-focus', async () => {
-    if (state.focusedOnDiscord) await focusTvWindow();
-    else await openDiscord();
+  hostApi.on('discord-stream-internal-status', (_e, incoming) => {
+    if (!incoming || typeof incoming !== 'object') return;
+    const wasStreaming = state.streaming;
+    const wasInVoice = state.inVoice;
+    const urlNow = (discordWin && !discordWin.isDestroyed()) ? (discordWin.webContents.getURL() || '') : '';
+    state.loggedIn = Boolean(incoming.loggedIn || /discord\.com\/channels\//i.test(urlNow));
+    state.inVoice = Boolean(incoming.inVoice);
+    state.channelName = String(incoming.channelName || '');
+    state.guildName = String(incoming.guildName || '');
+    state.streaming = Boolean(incoming.streaming);
+    state.muted = Boolean(incoming.muted);
+    state.deafened = Boolean(incoming.deafened);
+    state.cameraOn = Boolean(incoming.cameraOn);
+    state.activeCameras = Number(incoming.activeCameras) || 0;
+    state.audioAttached = Boolean(incoming.audioAttached);
+    if (state.streaming) state.lastError = '';
+
+    if (!wasStreaming && state.streaming) {
+      const ch = state.channelName ? `#${state.channelName}` : 'Voice Channel';
+      hostApi.showSystemToast({
+        eyebrow: 'Discord Stream',
+        title: 'Live in Discord VC',
+        body: `Streaming to ${ch} (${config.resolution}p ${config.fps}fps${config.includeAudio ? ' + Audio' : ''})`,
+        type: 'success',
+        durationMs: 5500
+      });
+    } else if (wasStreaming && !state.streaming) {
+      audioBridge.teardown().catch(() => {});
+      audioBridgeReady = false;
+      hwSinkDesc = '';
+    }
+
+    if (wasInVoice !== state.inVoice || wasStreaming !== state.streaming) {
+      syncFlyoutAndPipLayout();
+    }
+    broadcastState();
+  });
+
+  hostApi.on('discord-stream-internal-stream-ended', () => {
+    if (state.streaming) {
+      state.streaming = false;
+      state.audioAttached = false;
+      audioBridge.teardown().catch(() => {});
+      audioBridgeReady = false;
+      hwSinkDesc = '';
+      syncFlyoutAndPipLayout();
+      broadcastState();
+    }
+  });
+
+  // Public IPC
+  hostApi.handle('discord-stream-get-state', () => Object.assign({}, state));
+
+  hostApi.handle('discord-stream-ensure-bg', () => {
+    ensureDiscordWindow();
+    pushConfigToDiscord();
+    broadcastState();
     return { ok: true, state: Object.assign({}, state) };
   });
-  hostApi.handle('discord-stream-pin-popout', async () => {
-    const pinned = await pinDiscordPopoutWindows();
-    state.popoutOpen = pinned;
-    broadcastState();
-    return { ok: true, pinned };
+
+  hostApi.handle('discord-stream-list-guilds', async () => {
+    ensureDiscordWindow();
+    return await runDiscordAction('listGuilds');
   });
-  hostApi.handle('discord-stream-quit', async () => await quitDiscord());
-  hostApi.handle('discord-stream-install', async () => await installVesktop());
-  hostApi.handle('discord-stream-open-page', async () => await openDiscord());
+
+  hostApi.handle('discord-stream-list-channels', async (_e, guildId) => {
+    ensureDiscordWindow();
+    return await runDiscordAction('listVoiceChannels', guildId);
+  });
+
+  hostApi.handle('discord-stream-connect-channel', async (_e, opts = {}) => {
+    ensureDiscordWindow();
+    state.lastError = '';
+    const guildId = String(opts.guildId || '');
+    const channelId = String(opts.channelId || '');
+    const channelName = String(opts.channelName || '');
+    const autoStream = Boolean(opts.autoStream);
+
+    if (guildId) config.lastGuildId = guildId;
+    if (channelId) config.lastChannelId = channelId;
+    if (channelName) config.lastChannelName = channelName;
+    saveConfig(config);
+
+    if (autoStream) {
+      await prepareAudioIfEnabled();
+    }
+    const joinRes = await runDiscordAction('joinChannel', { guildId, channelId });
+    if (!joinRes || !joinRes.ok) {
+      return joinRes || { ok: false, message: 'Could not join voice channel.' };
+    }
+    if (autoStream) {
+      // Fresh executeJavaScript(..., true) user gesture right after voice connects!
+      await new Promise(r => setTimeout(r, 400));
+      return await runDiscordAction('clickShareScreenNow');
+    }
+    return { ok: true };
+  });
+
+  hostApi.handle('discord-stream-show', (_e, rect) => {
+    const win = ensureDiscordWindow();
+    if (rect) lastDockRect = rect;
+    docked = true;
+    flyoutExpanded = false;
+    if (flyoutWin && !flyoutWin.isDestroyed()) {
+      try { flyoutWin.hide(); } catch (e) {}
+    }
+    if (popoutWin && !popoutWin.isDestroyed()) {
+      try {
+        popoutWin.setAlwaysOnTop(false);
+        popoutWin.hide();
+      } catch (e) {}
+    }
+    const b = computeAbsoluteBounds(lastDockRect);
+    if (b) {
+      try { win.setBounds(b, false); } catch (e) {}
+    }
+    pinAboveKiosk(win, true);
+    pushConfigToDiscord();
+    broadcastState();
+    return { ok: true, state: Object.assign({}, state) };
+  });
+
+  hostApi.handle('discord-stream-resize', (_e, rect) => {
+    if (rect) lastDockRect = rect;
+    syncDockedBounds();
+    return { ok: true };
+  });
+
+  hostApi.handle('discord-stream-hide', () => {
+    hideDiscordWindow();
+    return { ok: true, state: Object.assign({}, state) };
+  });
+
+  hostApi.handle('discord-stream-toggle-flyout', (_e, forceExpanded) => {
+    if (!(state.inVoice || state.streaming) || docked) return { ok: false };
+    flyoutExpanded = typeof forceExpanded === 'boolean' ? forceExpanded : !flyoutExpanded;
+    syncFlyoutAndPipLayout();
+    broadcastState();
+    return { ok: true, expanded: flyoutExpanded };
+  });
+
+  hostApi.handle('discord-stream-open-page', () => {
+    if (!mainWin || mainWin.isDestroyed()) return { ok: false };
+    const htmlPath = path.join(__dirname, 'discord-stream.html');
+    const appDir = encodeURIComponent(process.cwd());
+    const home = encodeURIComponent(`file://${encodeURI(path.join(process.cwd(), 'index.html'))}`);
+    mainWin.loadURL(`file://${encodeURI(htmlPath)}?appDir=${appDir}&home=${home}`).catch(() => {});
+    return { ok: true };
+  });
+
+  hostApi.handle('discord-stream-list-devices', async () => await runDiscordAction('listDevices'));
+
+  hostApi.handle('discord-stream-set-options', (_e, opts = {}) => {
+    if (opts.resolution === 720 || opts.resolution === 1080) config.resolution = opts.resolution;
+    if (opts.fps === 30 || opts.fps === 60) config.fps = opts.fps;
+    if (typeof opts.includeAudio === 'boolean') config.includeAudio = opts.includeAudio;
+    if (typeof opts.echoFree === 'boolean') config.echoFree = opts.echoFree;
+    if (typeof opts.micDeviceId === 'string') config.micDeviceId = opts.micDeviceId;
+    if (typeof opts.camDeviceId === 'string') config.camDeviceId = opts.camDeviceId;
+    saveConfig(config);
+    pushConfigToDiscord();
+    broadcastState();
+    return { ok: true, config: Object.assign({}, config) };
+  });
+
+  hostApi.handle('discord-stream-go-live', async () => {
+    ensureDiscordWindow();
+    state.lastError = '';
+    await prepareAudioIfEnabled();
+    return await runDiscordAction('clickShareScreenNow');
+  });
+
+  hostApi.handle('discord-stream-stop-stream', async () => {
+    const res = await runDiscordAction('stopStream');
+    await audioBridge.teardown().catch(() => {});
+    audioBridgeReady = false;
+    hwSinkDesc = '';
+    state.streaming = false;
+    state.audioAttached = false;
+    syncFlyoutAndPipLayout();
+    broadcastState();
+    return res;
+  });
+
+  hostApi.handle('discord-stream-toggle-camera', async () => await runDiscordAction('toggleCamera'));
+  hostApi.handle('discord-stream-toggle-mute', async () => await runDiscordAction('toggleMute'));
+  hostApi.handle('discord-stream-toggle-deafen', async () => await runDiscordAction('toggleDeafen'));
+
+  hostApi.handle('discord-stream-disconnect', async () => {
+    const res = await runDiscordAction('disconnect');
+    await audioBridge.teardown().catch(() => {});
+    audioBridgeReady = false;
+    hwSinkDesc = '';
+    flyoutExpanded = false;
+    if (popoutWin && !popoutWin.isDestroyed()) {
+      try { popoutWin.destroy(); } catch (e) {}
+    }
+    popoutWin = null;
+    state.streaming = false;
+    state.inVoice = false;
+    state.cameraOn = false;
+    state.channelName = '';
+    state.guildName = '';
+    state.audioAttached = false;
+    syncFlyoutAndPipLayout();
+    broadcastState();
+    return res;
+  });
+
+  hostApi.handle('discord-stream-reload', () => {
+    if (discordWin && !discordWin.isDestroyed()) {
+      discordWin.loadURL(DISCORD_URL).catch(() => {});
+    }
+    return { ok: true };
+  });
+
+  hostApi.handle('discord-stream-logout', async () => {
+    await runDiscordAction('disconnect').catch(() => {});
+    await audioBridge.teardown().catch(() => {});
+    audioBridgeReady = false;
+    hwSinkDesc = '';
+    flyoutExpanded = false;
+    try {
+      const ses = session.fromPartition(PARTITION);
+      await ses.clearStorageData();
+    } catch (e) {}
+    if (discordWin && !discordWin.isDestroyed()) {
+      discordWin.loadURL(DISCORD_URL).catch(() => {});
+    }
+    state.loggedIn = false;
+    state.inVoice = false;
+    state.streaming = false;
+    state.cameraOn = false;
+    state.channelName = '';
+    state.guildName = '';
+    syncFlyoutAndPipLayout();
+    broadcastState();
+    return { ok: true };
+  });
 
   return () => {
-    if (pollTimer) clearInterval(pollTimer);
     if (mainWin && !mainWin.isDestroyed()) {
       try {
+        mainWin.removeListener('move', onMainBoundsChange);
+        mainWin.removeListener('resize', onMainBoundsChange);
         mainWin.removeListener('focus', onMainFocus);
+        mainWin.webContents.removeListener('did-start-navigation', onMainNavigate);
         mainWin.webContents.removeListener('did-finish-load', onMainFocus);
       } catch (e) {}
     }
+    audioBridge.teardown().catch(() => {});
+    if (popoutWin && !popoutWin.isDestroyed()) {
+      try { popoutWin.destroy(); } catch (e) {}
+    }
+    popoutWin = null;
     if (flyoutWin && !flyoutWin.isDestroyed()) {
       try { flyoutWin.destroy(); } catch (e) {}
     }
     flyoutWin = null;
+    if (discordWin && !discordWin.isDestroyed()) {
+      try { discordWin.destroy(); } catch (e) {}
+    }
+    discordWin = null;
   };
 }
 

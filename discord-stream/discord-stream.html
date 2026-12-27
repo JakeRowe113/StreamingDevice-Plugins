@@ -14,90 +14,635 @@
     <style>
         :root {
             --bg: #07070b;
-            --surface: rgba(20, 21, 30, 0.88);
-            --border: rgba(255, 255, 255, 0.09);
-            --border-strong: rgba(255, 255, 255, 0.2);
+            --surface: rgba(20, 21, 30, 0.86);
+            --surface-hover: rgba(30, 32, 46, 0.94);
+            --border: rgba(255, 255, 255, 0.08);
+            --border-strong: rgba(255, 255, 255, 0.18);
             --text: #f4f4f5;
             --soft: #a1a1aa;
+            --muted: #71717a;
             --blurple: #5865F2;
             --blurple-hover: #6c77f6;
             --success: #4ade80;
             --danger: #f87171;
         }
+
         * { box-sizing: border-box; }
+
         html, body {
-            margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden;
-            background: radial-gradient(circle at 22% 18%, rgba(88, 101, 242, 0.24), transparent 52%), var(--bg);
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background: var(--bg);
             color: var(--text);
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             -webkit-font-smoothing: antialiased;
             user-select: none;
         }
+
+        .ambient-bg {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            pointer-events: none;
+            background:
+                radial-gradient(circle at 20% 15%, rgba(88, 101, 242, 0.22), transparent 50%),
+                radial-gradient(circle at 82% 85%, rgba(74, 222, 128, 0.12), transparent 50%);
+        }
+
+        /* === TOP BAR === */
         .topbar {
-            position: fixed; top: 0; left: 0; right: 0; height: 70px; padding: 0 28px;
-            display: flex; align-items: center; justify-content: space-between;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 70px;
+            padding: 0 28px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            z-index: 30;
         }
-        .back-btn {
-            height: 40px; padding: 0 14px; border-radius: 12px;
-            background: rgba(17, 18, 26, 0.88); border: 1px solid var(--border);
-            color: var(--text); font-size: 0.86rem; font-weight: 600; cursor: pointer;
+
+        .top-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
         }
-        .back-btn:hover, .back-btn:focus { border-color: var(--border-strong); outline: none; }
+
+        .icon-btn {
+            height: 40px;
+            min-width: 40px;
+            padding: 0 12px;
+            border-radius: 12px;
+            background: rgba(17, 18, 26, 0.88);
+            border: 1px solid var(--border);
+            color: var(--text);
+            font-size: 0.84rem;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            cursor: pointer;
+            transition: background 0.14s ease, border-color 0.14s ease;
+        }
+        .icon-btn:hover, .icon-btn:focus {
+            background: var(--surface-hover);
+            border-color: var(--border-strong);
+            outline: none;
+        }
+
+        .brand-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 9px;
+            padding: 7px 14px 7px 10px;
+            border-radius: 12px;
+            background: rgba(17, 18, 26, 0.78);
+            border: 1px solid var(--border);
+            font-size: 0.92rem;
+            font-weight: 700;
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 14px;
+            border-radius: 999px;
+            background: rgba(17, 18, 26, 0.88);
+            border: 1px solid var(--border);
+            font-size: 0.8rem;
+            font-weight: 650;
+            color: var(--soft);
+        }
+        .status-pill.voice {
+            color: var(--success);
+            border-color: rgba(74, 222, 128, 0.36);
+            background: rgba(74, 222, 128, 0.08);
+        }
+        .status-pill.live {
+            color: #fca5a5;
+            border-color: rgba(239, 68, 68, 0.45);
+            background: rgba(239, 68, 68, 0.12);
+        }
+
+        .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: currentColor;
+        }
+        .status-pill.live .dot {
+            background: #ef4444;
+            box-shadow: 0 0 10px #ef4444;
+            animation: pulse 1.5s ease-in-out infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.25); opacity: 0.6; }
+        }
+
+        /* === MAIN STAGE === */
         .stage {
-            width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; padding: 32px;
+            position: relative;
+            z-index: 10;
+            width: 100vw;
+            height: 100vh;
+            padding: 86px 40px 34px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
-        .card {
-            width: 100%; max-width: 560px; background: var(--surface); border: 1px solid var(--border-strong);
-            border-radius: 22px; padding: 36px 32px; text-align: center;
-            display: flex; flex-direction: column; align-items: center; gap: 18px;
+
+        .view {
+            display: none;
+            width: 100%;
+            max-width: 820px;
+            flex-direction: column;
+            gap: 24px;
         }
-        .icon-circle {
-            width: 72px; height: 72px; border-radius: 20px;
-            background: rgba(88, 101, 242, 0.16); border: 1px solid rgba(88, 101, 242, 0.4);
-            display: flex; align-items: center; justify-content: center;
+        .view.active { display: flex; }
+
+        .hero-head {
+            text-align: center;
         }
-        h1 { margin: 0; font-size: 1.85rem; font-weight: 750; letter-spacing: -0.02em; }
-        p { margin: 0; font-size: 0.92rem; color: var(--soft); line-height: 1.5; max-width: 440px; }
-        .actions { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 320px; margin-top: 6px; }
+        .hero-head h1 {
+            margin: 0;
+            font-size: 2rem;
+            font-weight: 750;
+            letter-spacing: -0.025em;
+        }
+        .hero-head p {
+            margin: 8px 0 0;
+            font-size: 0.94rem;
+            color: var(--soft);
+        }
+
+        .step-label {
+            font-size: 0.74rem;
+            font-weight: 700;
+            letter-spacing: 0.13em;
+            text-transform: uppercase;
+            color: var(--muted);
+            margin-bottom: 10px;
+        }
+
+        .guild-strip {
+            display: flex;
+            gap: 10px;
+            overflow-x: auto;
+            padding-bottom: 4px;
+        }
+
+        .guild-btn {
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 14px;
+            border-radius: 14px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            color: var(--text);
+            font-size: 0.88rem;
+            font-weight: 650;
+            cursor: pointer;
+            transition: background 0.14s ease, border-color 0.14s ease;
+        }
+        .guild-btn:hover, .guild-btn:focus {
+            background: var(--surface-hover);
+            border-color: var(--border-strong);
+            outline: none;
+        }
+        .guild-btn.selected {
+            background: rgba(88, 101, 242, 0.22);
+            border-color: rgba(88, 101, 242, 0.8);
+            box-shadow: 0 0 20px rgba(88, 101, 242, 0.22);
+        }
+
+        .guild-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 9px;
+            background: rgba(88, 101, 242, 0.25);
+            color: #c7d2fe;
+            font-size: 0.82rem;
+            font-weight: 750;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+        .guild-icon img { width: 100%; height: 100%; object-fit: cover; }
+
+        .channel-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+            gap: 10px;
+            max-height: 250px;
+            overflow-y: auto;
+        }
+
+        .channel-btn {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 14px 16px;
+            border-radius: 14px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            color: var(--text);
+            font-size: 0.92rem;
+            font-weight: 650;
+            cursor: pointer;
+            text-align: left;
+            transition: background 0.14s ease, border-color 0.14s ease;
+        }
+        .channel-btn:hover, .channel-btn:focus {
+            background: var(--surface-hover);
+            border-color: var(--border-strong);
+            outline: none;
+        }
+        .channel-btn.selected {
+            background: rgba(74, 222, 128, 0.14);
+            border-color: rgba(74, 222, 128, 0.72);
+            box-shadow: 0 0 20px rgba(74, 222, 128, 0.16);
+        }
+
+        .empty-box {
+            padding: 20px;
+            border-radius: 14px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px dashed var(--border-strong);
+            color: var(--soft);
+            font-size: 0.88rem;
+            text-align: center;
+        }
+
+        .cta-stack {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            margin-top: 4px;
+        }
+
         .btn {
-            width: 100%; border-radius: 13px; padding: 14px 22px; font-size: 0.95rem; font-weight: 700;
-            cursor: pointer; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.07); color: var(--text);
+            border-radius: 13px;
+            padding: 13px 28px;
+            font-size: 0.95rem;
+            font-weight: 700;
+            cursor: pointer;
+            border: 1px solid var(--border);
+            background: rgba(255, 255, 255, 0.07);
+            color: var(--text);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
         }
-        .btn:hover:not(:disabled), .btn:focus:not(:disabled) { background: rgba(255, 255, 255, 0.14); border-color: var(--border-strong); outline: none; }
-        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-        .btn.blurple { background: var(--blurple); border-color: var(--blurple); color: #fff; box-shadow: 0 10px 28px rgba(88, 101, 242, 0.35); }
-        .btn.blurple:hover:not(:disabled) { background: var(--blurple-hover); }
-        .btn.danger { background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.42); color: var(--danger); }
-        .pill {
-            display: inline-flex; align-items: center; gap: 8px; padding: 6px 13px; border-radius: 999px;
-            font-size: 0.78rem; font-weight: 650; background: rgba(255, 255, 255, 0.06); color: var(--soft);
+        .btn:hover:not(:disabled), .btn:focus:not(:disabled) {
+            background: rgba(255, 255, 255, 0.14);
+            border-color: var(--border-strong);
+            outline: none;
         }
-        .pill.running { background: rgba(74, 222, 128, 0.12); color: var(--success); border: 1px solid rgba(74, 222, 128, 0.35); }
-        .status-msg { font-size: 0.82rem; color: #fde047; min-height: 1.2em; }
+        .btn:active:not(:disabled) { transform: scale(0.98); }
+        .btn:disabled { opacity: 0.38; cursor: not-allowed; }
+
+        .btn.blurple {
+            background: var(--blurple);
+            border-color: var(--blurple);
+            color: #fff;
+            min-width: 280px;
+            padding: 15px 34px;
+            font-size: 1rem;
+            box-shadow: 0 10px 30px rgba(88, 101, 242, 0.35);
+        }
+        .btn.blurple:hover:not(:disabled) {
+            background: var(--blurple-hover);
+            border-color: var(--blurple-hover);
+        }
+
+        .btn.danger {
+            background: rgba(248, 113, 113, 0.15);
+            border-color: rgba(248, 113, 113, 0.45);
+            color: var(--danger);
+        }
+        .btn.danger:hover:not(:disabled) { background: rgba(248, 113, 113, 0.25); }
+
+        .btn.active-red {
+            background: rgba(248, 113, 113, 0.22);
+            border-color: rgba(248, 113, 113, 0.55);
+            color: #fca5a5;
+        }
+
+        .btn.active-blue {
+            background: rgba(88, 101, 242, 0.28);
+            border-color: rgba(88, 101, 242, 0.72);
+            color: #c7d2fe;
+        }
+
+        .subtle-link {
+            background: transparent;
+            border: none;
+            color: var(--soft);
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            padding: 6px 12px;
+            border-radius: 8px;
+        }
+        .subtle-link:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
+        .subtle-link:disabled { opacity: 0.35; cursor: not-allowed; }
+
+        /* === LIVE CALL VIEW === */
+        .live-card {
+            background: var(--surface);
+            border: 1px solid rgba(88, 101, 242, 0.45);
+            border-radius: 22px;
+            padding: 36px 32px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            gap: 20px;
+        }
+
+        .live-controls {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+        }
+
+        /* === RAW DISCORD DOCK (SIGN-IN OR MANUAL) === */
+        .raw-viewport {
+            position: fixed;
+            top: 70px;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 15;
+            background: #1e1f22;
+            display: none;
+            align-items: center;
+            justify-content: center;
+        }
+        body.show-raw .raw-viewport { display: flex; }
+
+        .spinner {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            border: 3px solid rgba(88, 101, 242, 0.25);
+            border-top-color: var(--blurple);
+            animation: spin 0.9s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* === SETTINGS DRAWER === */
+        .settings-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 60;
+            background: rgba(5, 5, 9, 0.82);
+            backdrop-filter: blur(14px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+        }
+        .settings-overlay.open { display: flex; }
+
+        .settings-panel {
+            width: 100%;
+            max-width: 520px;
+            max-height: 86vh;
+            overflow-y: auto;
+            background: #11121a;
+            border: 1px solid var(--border-strong);
+            border-radius: 20px;
+            padding: 22px 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .s-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            font-size: 0.88rem;
+        }
+
+        .seg {
+            display: inline-flex;
+            background: #090a10;
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            padding: 2px;
+            gap: 2px;
+        }
+        .seg button {
+            background: transparent;
+            border: none;
+            color: var(--soft);
+            font-size: 0.78rem;
+            font-weight: 650;
+            padding: 6px 12px;
+            border-radius: 7px;
+            cursor: pointer;
+        }
+        .seg button.active { background: var(--blurple); color: #fff; }
+
+        .dev-select {
+            width: 100%;
+            background: #090a10;
+            color: #f4f4f5;
+            border: 1px solid var(--border-strong);
+            border-radius: 10px;
+            padding: 9px 12px;
+            font-size: 0.84rem;
+            font-family: inherit;
+        }
+
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%) translateY(16px);
+            background: rgba(20, 21, 30, 0.96);
+            border: 1px solid var(--border-strong);
+            color: #fff;
+            padding: 11px 18px;
+            border-radius: 11px;
+            font-size: 0.86rem;
+            font-weight: 600;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+            z-index: 99;
+        }
+        .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
     </style>
 </head>
 <body>
+    <div class="ambient-bg"></div>
+
+    <!-- MINIMAL TOP BAR -->
     <header class="topbar">
-        <button class="back-btn" onclick="goHome()">← Home</button>
+        <div class="top-group">
+            <button class="icon-btn" id="btn-home" onclick="returnHome()">← Home</button>
+            <div class="brand-chip">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="#5865F2"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
+                <span>Discord Stream</span>
+            </div>
+        </div>
+        <div class="top-group">
+            <button class="icon-btn" id="btn-back-picker" style="display: none; background: #5865F2; border-color: #5865F2; color: #fff;" onclick="setRawDiscord(false)">✓ Done / Back to Picker</button>
+            <div class="status-pill" id="top-status-pill">
+                <span class="dot"></span>
+                <span id="top-status-text">Connecting...</span>
+            </div>
+            <button class="icon-btn" title="Settings" onclick="openSettings()">⚙</button>
+        </div>
     </header>
 
+    <!-- MAIN STAGE -->
     <main class="stage">
-        <div class="card">
-            <div class="icon-circle">
-                <svg width="38" height="38" viewBox="0 0 24 24" fill="#5865F2"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
+        <!-- VIEW 0: FIRST-TIME SIGN IN PROMPT -->
+        <section class="view" id="view-signin">
+            <div class="live-card">
+                <div class="hero-head">
+                    <h1>Sign In to Discord</h1>
+                    <p>Sign in once with your Discord QR code or email. After that, you'll just pick a server, pick a channel, and hit Stream.</p>
+                </div>
+                <button class="btn blurple" onclick="setRawDiscord(true)">Sign In with Discord</button>
             </div>
-            <div class="pill" id="status-pill">Checking...</div>
-            <h1>Discord Desktop</h1>
-            <p id="desc">Launches Vesktop with native Linux PipeWire screen + system audio sharing, USB mic &amp; camera support, and draggable Popout cameras. Use the floating <strong>Back to TV</strong> pill anytime to watch other apps while streaming.</p>
-            <div class="actions">
-                <button class="btn blurple" id="btn-open" onclick="openDiscord()">Open Discord</button>
-                <button class="btn blurple" id="btn-install" style="display: none;" onclick="installVesktop()">Install Discord (Vesktop)</button>
-                <button class="btn" id="btn-tv" style="display: none;" onclick="goHome()">Keep Running &amp; Go Home</button>
-                <button class="btn danger" id="btn-quit" style="display: none;" onclick="quitDiscord()">✕ Quit Discord</button>
+        </section>
+
+        <!-- VIEW 1: PICK SERVER -> PICK CHANNEL -> STREAM -->
+        <section class="view active" id="view-picker">
+            <div class="hero-head">
+                <h1>Stream to Discord</h1>
+                <p>Select a server and voice channel, then hit Stream.</p>
             </div>
-            <div class="status-msg" id="status-msg"></div>
-        </div>
+
+            <div>
+                <div style="display: flex; align-items: center; justify-content: space-between;">
+                    <div class="step-label">1. Server</div>
+                    <button class="subtle-link" style="margin-bottom: 6px;" onclick="loadGuilds(true)">↻ Refresh</button>
+                </div>
+                <div class="guild-strip" id="guild-strip">
+                    <div class="empty-box" style="width: 100%;">Loading your servers...</div>
+                </div>
+            </div>
+
+            <div>
+                <div class="step-label" id="channels-label">2. Voice Channel</div>
+                <div class="channel-grid" id="channel-grid">
+                    <div class="empty-box" style="grid-column: 1 / -1;">Select a server above.</div>
+                </div>
+            </div>
+
+            <div class="cta-stack">
+                <button class="btn blurple" id="btn-stream-now" disabled onclick="connectSelected(true)">▶ Stream</button>
+                <button class="subtle-link" id="btn-voice-only" disabled onclick="connectSelected(false)">Join Voice Only (No Screen Share)</button>
+            </div>
+        </section>
+
+        <!-- VIEW 2: ACTIVE CALL / LIVE DASHBOARD -->
+        <section class="view" id="view-live">
+            <div class="live-card">
+                <div class="status-pill live" id="live-badge">
+                    <span class="dot"></span>
+                    <span id="live-badge-text">LIVE</span>
+                </div>
+                <div class="hero-head">
+                    <h1 id="live-channel-title">#General</h1>
+                    <p id="live-channel-sub">Streaming entire interface • 1080p 30fps + System Audio</p>
+                </div>
+                <button class="btn blurple" onclick="returnHome()">Go Home (Keep Live in Background)</button>
+                <div class="live-controls">
+                    <button class="btn" id="btn-live-stream" onclick="toggleGoLive()">Stop Stream</button>
+                    <button class="btn" id="btn-live-mute" onclick="toggleMute()">Mute</button>
+                    <button class="btn" id="btn-live-cam" onclick="toggleCamera()">Camera Off</button>
+                    <button class="btn" id="btn-live-deafen" onclick="toggleDeafen()">Deafen</button>
+                    <button class="btn danger" onclick="disconnectVc()">✕ Leave VC</button>
+                </div>
+            </div>
+        </section>
     </main>
+
+    <!-- RAW DISCORD VIEWPORT (SIGN-IN OR MANUAL TROUBLESHOOTING) -->
+    <div class="raw-viewport" id="raw-viewport">
+        <div style="text-align: center; color: var(--soft); display: flex; flex-direction: column; align-items: center; gap: 12px;">
+            <div class="spinner"></div>
+            <div style="font-size: 0.96rem; font-weight: 650;">Loading Discord...</div>
+            <div style="font-size: 0.8rem;">Sign in once with QR code or email, then you'll get the simple channel picker</div>
+        </div>
+    </div>
+
+    <!-- SETTINGS DRAWER -->
+    <div class="settings-overlay" id="settings-overlay" onclick="if(event.target===this) closeSettings()">
+        <div class="settings-panel">
+            <div class="s-row">
+                <h2 style="margin: 0; font-size: 1.15rem;">Discord Stream Settings</h2>
+                <button class="icon-btn" onclick="closeSettings()">✕</button>
+            </div>
+
+            <div class="s-row">
+                <span>Resolution</span>
+                <div class="seg">
+                    <button id="res-720" onclick="setResolution(720)">720p</button>
+                    <button id="res-1080" class="active" onclick="setResolution(1080)">1080p</button>
+                </div>
+            </div>
+            <div class="s-row">
+                <span>Frame Rate</span>
+                <div class="seg">
+                    <button id="fps-30" class="active" onclick="setFps(30)">30 fps</button>
+                    <button id="fps-60" onclick="setFps(60)">60 fps</button>
+                </div>
+            </div>
+            <label class="s-row" style="cursor: pointer;">
+                <span>Include System Audio</span>
+                <input type="checkbox" id="chk-audio" checked onchange="setIncludeAudio(this.checked)" style="width: 18px; height: 18px; accent-color: var(--blurple);">
+            </label>
+            <label class="s-row" style="cursor: pointer;">
+                <span>Echo-Free TV Audio</span>
+                <input type="checkbox" id="chk-echofree" checked onchange="setEchoFree(this.checked)" style="width: 18px; height: 18px; accent-color: var(--blurple);">
+            </label>
+
+            <div style="border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 8px;">
+                <div class="s-row">
+                    <span style="font-weight: 650;">USB Mic &amp; Camera</span>
+                    <button class="subtle-link" onclick="refreshDevices()">↻ Refresh</button>
+                </div>
+                <select class="dev-select" id="sel-mic" onchange="setMicDevice(this.value)">
+                    <option value="">System Default Microphone</option>
+                </select>
+                <select class="dev-select" id="sel-cam" onchange="setCamDevice(this.value)">
+                    <option value="">System Default Camera</option>
+                </select>
+            </div>
+
+            <div style="border-top: 1px solid var(--border); padding-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
+                <button class="btn" style="flex: 1; padding: 10px 12px; font-size: 0.82rem;" onclick="closeSettings(); setRawDiscord(true);">Open Raw Discord</button>
+                <button class="btn" style="padding: 10px 14px; font-size: 0.82rem;" onclick="reloadDiscord()">Reload</button>
+                <button class="btn danger" style="padding: 10px 14px; font-size: 0.82rem;" onclick="signOutDiscord()">Sign Out</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
 
     <script>
         if (window.__HOST_APP_DIR) {
