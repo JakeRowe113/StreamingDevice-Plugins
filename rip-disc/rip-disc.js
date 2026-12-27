@@ -1516,15 +1516,23 @@
 
         if (qBtn) qBtn.style.display = canQueue ? '' : 'none';
         if (qPill && qText) {
+            qPill.classList.remove('queued-pill-reading', 'queued-pill-ejecting', 'queued-pill-ready', 'queued-pill-error');
             if (activeJob && currentQueuedJob) {
                 let statusSuffix = '';
-                if (currentQueuedJob.status === 'reading') {
+                const st = currentQueuedJob.status || 'reading';
+                if (st === 'reading') {
                     const p = Math.round(Number(currentQueuedJob.pct) || 0);
                     statusSuffix = ` — Reading Disc ${p}%`;
-                } else if (currentQueuedJob.status === 'ready') {
+                    qPill.classList.add('queued-pill-reading');
+                } else if (st === 'ejecting') {
+                    statusSuffix = ' — Ejecting Disc';
+                    qPill.classList.add('queued-pill-ejecting');
+                } else if (st === 'ready') {
                     statusSuffix = ' — Ready to Transcode ✓';
-                } else if (currentQueuedJob.status === 'error') {
+                    qPill.classList.add('queued-pill-ready');
+                } else if (st === 'error') {
                     statusSuffix = ` — Error: ${currentQueuedJob.error || 'Read failed'}`;
+                    qPill.classList.add('queued-pill-error');
                 }
                 qText.textContent = `Next Up: ${currentQueuedJob.summary}${statusSuffix}`;
                 qPill.style.display = 'inline-flex';
