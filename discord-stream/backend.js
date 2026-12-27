@@ -176,7 +176,8 @@ function init(hostApi) {
     if (mainWin && !mainWin.isDestroyed()) {
       try {
         mainWin.setAlwaysOnTop(false);
-        mainWin.blur();
+        mainWin.setKiosk(false);
+        mainWin.hide();
       } catch (e) {}
     }
     let ok = (await execCmd('wmctrl', ['-a', 'Vesktop'], 2000)).ok;
@@ -206,7 +207,9 @@ function init(hostApi) {
     const mainWin = getMainWin();
     if (mainWin && !mainWin.isDestroyed()) {
       try {
+        mainWin.setAlwaysOnTop(false);
         mainWin.show();
+        mainWin.setKiosk(true);
         mainWin.focus();
       } catch (e) {}
     }
@@ -259,7 +262,8 @@ function init(hostApi) {
     if (mainWin && !mainWin.isDestroyed()) {
       try {
         mainWin.setAlwaysOnTop(false);
-        mainWin.blur();
+        mainWin.setKiosk(false);
+        mainWin.hide();
       } catch (e) {}
     }
 
@@ -308,7 +312,12 @@ function init(hostApi) {
     hideFlyout();
     const mainWin = getMainWin();
     if (mainWin && !mainWin.isDestroyed()) {
-      try { mainWin.show(); mainWin.focus(); } catch (e) {}
+      try {
+        mainWin.setAlwaysOnTop(false);
+        mainWin.show();
+        mainWin.setKiosk(true);
+        mainWin.focus();
+      } catch (e) {}
     }
     broadcastState();
     return { ok: true, state: Object.assign({}, state) };
