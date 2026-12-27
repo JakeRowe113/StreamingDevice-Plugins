@@ -670,6 +670,7 @@ class RipJobRunner extends EventEmitter {
   getState() {
     this._syncQueueMeta();
     return Object.assign({}, this.state, {
+      failedJob: this.state.active ? null : this.state.failedJob,
       logs: this.state.logs.slice(),
       queuedJobs: this.state.queuedJobs.map(q => Object.assign({}, q))
     });
@@ -1426,7 +1427,7 @@ class RipJobRunner extends EventEmitter {
       failedJob: this.state.failedJob,
       queuedJob: this.state.queuedJob,
       queuedJobs: this.state.queuedJobs || [],
-      lastTempDir: String(payload.tempDir || '').trim(),
+      lastTempDir: (payload._preExtracted && payload._preExtracted.jobTempDir) || String(payload.tempDir || '').trim(),
       tempFileCount: 0,
       tempSizeBytes: 0
     };

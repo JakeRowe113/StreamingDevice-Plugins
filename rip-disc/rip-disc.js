@@ -1207,8 +1207,8 @@
                             <div class="s-sub" style="margin-top: 2px; word-break: break-all;">${escapeHtml(meta)}</div>
                         </div>
                         <div style="display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0;">
-                            <button class="btn primary" style="padding: 6px 12px; font-size: 0.78rem;" onclick="recoverFailedJobNow(${idx})">Recover</button>
-                            <button class="btn danger" style="padding: 6px 11px; font-size: 0.78rem;" onclick="discardFailedJob(${idx}, true)">Delete</button>
+                            <button class="btn primary" style="padding: 6px 12px; font-size: 0.78rem;" onclick="recoverFailedJobNow(${idx})" ${activeJob ? 'disabled title="Wait for the active rip to finish"' : ''}>Recover</button>
+                            <button class="btn danger" style="padding: 6px 11px; font-size: 0.78rem;" onclick="discardFailedJob(${idx}, true)" ${activeJob ? 'disabled' : ''}>Delete</button>
                         </div>
                     </div>
                 `;
@@ -1283,8 +1283,8 @@
         const doneHomeBtn = document.getElementById('btn-done-home');
 
         const hasPending = Boolean(pendingTransfer && Array.isArray(pendingTransfer.files) && pendingTransfer.files.length > 0);
-        const job = failedJob || (discoveredRecoverableJobs.length > 0 ? discoveredRecoverableJobs[0] : null);
-        const hasFailed = Boolean(job && job.tempDir && !hasPending);
+        const job = activeJob ? null : (failedJob || (discoveredRecoverableJobs.length > 0 ? discoveredRecoverableJobs[0] : null));
+        const hasFailed = Boolean(!activeJob && job && job.tempDir && !hasPending);
 
         if (banner && text) {
             if (hasFailed) {
