@@ -374,8 +374,6 @@
             transition: opacity 0.9s ease;
         }
 
-        body.state-ripping.rip-phase-reading .phase-reading,
-        body.state-ripping.rip-queue-reading .phase-reading,
         body.state-ripping.rip-phase-ejecting .phase-ejecting,
         body.state-ripping.rip-phase-transcoding .phase-transcoding,
         body.state-ripping.rip-phase-moving .phase-moving,
@@ -392,42 +390,6 @@
         body.state-ripping.rip-queue-reading .turntable-edge {
             background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(56, 189, 248, 0.48) 50%, rgba(12, 12, 16, 0.95));
             box-shadow: 0 18px 40px rgba(0, 0, 0, 0.9), 0 0 52px rgba(56, 189, 248, 0.42);
-        }
-
-        /* --- 1. READING DISC: Optical cyan laser sweep & track rings --- */
-        .optical-ring {
-            position: absolute;
-            left: 50%;
-            top: 66%;
-            border-radius: 50%;
-            border: 1px solid rgba(56, 189, 248, 0.34);
-            transform: translate(-50%, -50%) scale(0.35);
-            animation: optical-ping 4.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-        }
-        .optical-ring.r1 { width: 520px; height: 520px; animation-delay: 0s; }
-        .optical-ring.r2 { width: 520px; height: 520px; animation-delay: 1.5s; }
-        .optical-ring.r3 { width: 520px; height: 520px; animation-delay: 3.0s; }
-
-        .laser-beam {
-            position: absolute;
-            left: 50%;
-            top: 0;
-            bottom: 0;
-            width: 3px;
-            background: linear-gradient(180deg, transparent 5%, rgba(56, 189, 248, 0.65) 48%, rgba(125, 211, 252, 0.9) 55%, transparent 92%);
-            box-shadow: 0 0 24px 6px rgba(56, 189, 248, 0.38);
-            transform-origin: 50% 80%;
-            animation: laser-sweep 4.2s ease-in-out infinite alternate;
-        }
-
-        @keyframes optical-ping {
-            0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.7; }
-            100% { transform: translate(-50%, -50%) scale(2.1); opacity: 0; }
-        }
-        @keyframes laser-sweep {
-            0% { transform: translateX(-22vw) rotate(-14deg); opacity: 0.55; }
-            50% { opacity: 0.95; }
-            100% { transform: translateX(22vw) rotate(14deg); opacity: 0.55; }
         }
 
         /* --- 2. EJECTING DISC: Warm amber release arcs + tray glide --- */
@@ -1476,12 +1438,6 @@
     <!-- ABSTRACT NOSTALGIC PHASE ANIMATIONS (ACTIVE DURING RIPPING) -->
     <div class="rip-phase-stage" aria-hidden="true">
         <div class="phase-scanlines"></div>
-        <div class="phase-layer phase-reading">
-            <div class="optical-ring r1"></div>
-            <div class="optical-ring r2"></div>
-            <div class="optical-ring r3"></div>
-            <div class="laser-beam"></div>
-        </div>
         <div class="phase-layer phase-ejecting">
             <div class="eject-arc a1"></div>
             <div class="eject-arc a2"></div>
