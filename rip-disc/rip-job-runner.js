@@ -118,6 +118,7 @@ class RipJobRunner extends EventEmitter {
     this.preExtractProc = null;
     this.preExtractCancelled = false;
     this.preExtractPromise = null;
+    this.promotedPreExtract = false;
     this.cancelled = false;
     this.lastEmitAt = 0;
     this.queuedPayload = null;
@@ -735,9 +736,14 @@ class RipJobRunner extends EventEmitter {
         const res = await this._spawnPreExtract(makemkv, args, (line) => {
           if (line.startsWith('PRGV:')) {
             const p = line.slice(5).split(',').map(Number);
-            if (p.length >= 3 && p[2] > 0 && this.state.queuedJob) {
-              this.state.queuedJob.pct = Math.max(0, Math.min(99, basePct + (p[1] / p[2]) * spanPct));
-              this._emitState(false);
+            if (p.length >= 3 && p[2] > 0) {
+              const prePct = Math.max(0, Math.min(99, basePct + (p[1] / p[2]) * spanPct));
+              if (this.state.queuedJob) {
+                this.state.queuedJob.pct = prePct;
+                this._emitState(false);
+              } else if (this.promotedPreExtract) {
+                this._setProgress('Step 1 of 4 • Next Disc', 'Reading Disc', Math.max(2, prePct * 0.4));
+              }
             }
           } else if (line.startsWith('MSG:')) {
             const m = line.match(/"([^"]+)"/);
@@ -873,22 +879,47 @@ class RipJobRunner extends EventEmitter {
     return { ok: true, state: this.getState() };
   }
 
-  _maybeStartQueuedNext() {
-    if (!this.queuedPayload || this.cancelled) return;
+  _handoffToQueuedNext(prevSummary = '') {
+    if (!this.queuedPayload || this.cancelled) return false;
     const nextPayload = this.queuedPayload;
+    const nextInfo = this.state.queuedJob || {};
     const inFlightPre = this.preExtractPromise;
     this.queuedPayload = null;
     this.preExtractPromise = null;
     this.state.queuedJob = null;
-    setTimeout(async () => {
-      if (this.state.active) return;
+
+    if (prevSummary) this._log(`✓ Finished: ${prevSummary}`);
+    this.state.active = true;
+    this.state.done = false;
+    this.state.discEjected = Boolean(nextInfo.status === 'ready');
+    this.promotedPreExtract = Boolean(inFlightPre && nextInfo.status !== 'ready');
+
+    if (this.promotedPreExtract) {
+      const pct = Math.max(2, Math.min(40, (Number(nextInfo.pct) || 0) * 0.4));
+      this._setProgress('Step 1 of 4 • Next Disc', 'Reading Disc', pct, true);
+    } else {
+      this._setProgress('Starting Next Disc', nextInfo.summary || 'Transcoding', 44, true);
+    }
+
+    (async () => {
       if (inFlightPre) {
         try { await inFlightPre; } catch (e) {}
       }
-      if (!this.state.active) {
-        this.start(nextPayload).catch(() => {});
+      this.promotedPreExtract = false;
+      if (this.cancelled) {
+        this.state.active = false;
+        this.state.discEjected = false;
+        this.state.done = true;
+        this.state.success = false;
+        this.state.doneTitle = 'Rip Cancelled';
+        this.state.doneSub = 'Cancelled by user.';
+        this._emitState(true);
+        return;
       }
-    }, 1000);
+      this.state.active = false;
+      this.start(nextPayload).catch(() => {});
+    })();
+    return true;
   }
 
   clearDone() {
@@ -1213,6 +1244,8 @@ class RipJobRunner extends EventEmitter {
       cleanTempDir(tempDir);
       const mins = ((Date.now() - startMs) / 60000).toFixed(1);
 
+      if (this._handoffToQueuedNext(`${formatted}.mkv (${mins} min) → ${yearDir}`)) return;
+
       this.state.active = false;
       this.state.discEjected = false;
       this.state.done = true;
@@ -1221,7 +1254,6 @@ class RipJobRunner extends EventEmitter {
       this.state.doneTitle = 'Movie Ready';
       this.state.doneSub = `${formatted}.mkv (${mins} min) → ${yearDir}`;
       this._emitState(true);
-      this._maybeStartQueuedNext();
     } catch (err) {
       this._log(`✗ ${err.message}`);
       this.state.active = false;
@@ -1376,6 +1408,7 @@ class RipJobRunner extends EventEmitter {
           if (!hbRes.ok) throw new Error(hbRes.cancelled ? 'Rip cancelled.' : `HandBrakeCLI failed on ${outName}.`);
         }
 
+        this._setProgress(`Step 3 of 4 • Episode ${i + 1}/${matched.length}`, 'Moving to Library', basePct + spanPct * 0.94, true);
         try {
           await this._moveToLibrary(outFile, seasonFolder);
         } catch (moveErr) {
@@ -1409,6 +1442,8 @@ class RipJobRunner extends EventEmitter {
       const sStr = `S${sPad}E${String(startEp).padStart(2, '0')}`;
       const rangeStr = processed > 1 ? `${sStr}–E${String(epNum - 1).padStart(2, '0')}` : (processed === 1 ? sStr : '0 episodes');
 
+      if (processed > 0 && this._handoffToQueuedNext(`${show} • ${rangeStr} (${mins} min)`)) return;
+
       this.state.active = false;
       this.state.discEjected = false;
       this.state.done = true;
@@ -1417,7 +1452,6 @@ class RipJobRunner extends EventEmitter {
       this.state.doneTitle = processed > 0 ? 'Episodes Ready' : 'No Matching Tracks';
       this.state.doneSub = `${show} • ${rangeStr} (${processed} encoded, ${skipped} skipped • ${mins} min)`;
       this._emitState(true);
-      if (processed > 0) this._maybeStartQueuedNext();
     } catch (err) {
       this._log(`✗ ${err.message}`);
       this.state.active = false;

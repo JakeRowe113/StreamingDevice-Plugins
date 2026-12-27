@@ -124,6 +124,11 @@
         document.body.classList.toggle('state-ripping', nextId === 'step-ripping');
         document.body.classList.toggle('state-done', nextId === 'step-done');
         if (nextId !== 'step-done') document.body.classList.remove('state-done-ok');
+        if (nextId !== 'step-ripping') {
+            ['reading', 'ejecting', 'transcoding', 'moving', 'cleaning'].forEach(p => {
+                document.body.classList.remove(`rip-phase-${p}`);
+            });
+        }
 
         // Auto-focus & select input on text steps if using keyboard/mouse
         setTimeout(() => {
@@ -859,6 +864,15 @@
         }
     }
 
+    function inferRipPhase(eyebrow, title) {
+        const s = `${eyebrow || ''} ${title || ''}`.toLowerCase();
+        if (/mov|transfer|upload|library|copy/.test(s)) return 'moving';
+        if (/clean|finish/.test(s)) return 'cleaning';
+        if (/transcod|remux|encod/.test(s)) return 'transcoding';
+        if (/eject/.test(s)) return 'ejecting';
+        return 'reading';
+    }
+
     function setProgress(eyebrow, title, pct) {
         const eyeEl = document.getElementById('rip-step-eyebrow');
         const titleEl = document.getElementById('rip-step-title');
@@ -867,6 +881,10 @@
         const ring = document.getElementById('rip-ring-fill');
         if (eyeEl && eyebrow) eyeEl.textContent = eyebrow;
         if (titleEl && title) titleEl.textContent = title;
+        const phase = inferRipPhase(eyebrow, title);
+        ['reading', 'ejecting', 'transcoding', 'moving', 'cleaning'].forEach(p => {
+            document.body.classList.toggle(`rip-phase-${p}`, p === phase);
+        });
         if (typeof pct === 'number' && Number.isFinite(pct)) {
             const clamped = Math.max(0, Math.min(100, pct));
             if (pctEl) pctEl.textContent = `${clamped.toFixed(1)}%`;
