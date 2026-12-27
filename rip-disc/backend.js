@@ -36,6 +36,9 @@ function init(hostApi) {
   hostApi.handle('rip-disc-clear-done', () => runner.clearDone());
   hostApi.handle('rip-disc-retry-transfer', async (_e, payload = {}) => await runner.retryPendingTransfer(payload));
   hostApi.handle('rip-disc-discard-pending', (_e, payload = {}) => runner.discardPendingTransfer(Boolean(payload && payload.cleanTemp)));
+  hostApi.handle('rip-disc-scan-recoverable', (_e, baseTempDirs = []) => runner.scanRecoverableJobs(baseTempDirs));
+  hostApi.handle('rip-disc-recover-job', async (_e, payload = {}) => await runner.recoverFailedJob(payload));
+  hostApi.handle('rip-disc-discard-failed', (_e, payload = {}) => runner.discardFailedJob(payload));
   hostApi.handle('rip-disc-clean-temp', () => runner.cleanLastTempDir());
   hostApi.handle('rip-disc-list-logs', () => runner.listLogs());
   hostApi.handle('rip-disc-read-log', (_e, filename) => runner.readLog(filename));

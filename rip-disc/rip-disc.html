@@ -1609,6 +1609,21 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- RECOVERABLE FAILED RIP BANNER -->
+                <div class="summary-card" id="failed-job-banner" style="display: none; border-color: rgba(56, 189, 248, 0.42); background: rgba(56, 189, 248, 0.08);">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                        <div style="text-align: left; min-width: 0; flex: 1;">
+                            <div style="font-size: 0.9rem; font-weight: 650; color: #7dd3fc;">Recoverable Failed Rip</div>
+                            <div class="s-sub" id="failed-job-text" style="color: #d4d4d8; margin-top: 2px;"></div>
+                        </div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            <button class="btn primary" style="padding: 8px 14px; font-size: 0.82rem;" onclick="recoverFailedJobNow()">Recover Job</button>
+                            <button class="btn" style="padding: 8px 12px; font-size: 0.82rem;" onclick="openRipSettings()">⚙ Settings</button>
+                            <button class="btn danger" style="padding: 8px 12px; font-size: 0.82rem;" onclick="discardFailedJob()">Discard</button>
+                        </div>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -1822,9 +1837,10 @@
                 <pre class="log-box" id="done-log-box" style="display: none;"></pre>
                 <div class="nav-actions">
                     <button class="btn primary" id="btn-retry-smb-done" style="display: none;" onclick="retryPendingTransferNow()">Retry SMB Transfer</button>
+                    <button class="btn primary" id="btn-recover-job-done" style="display: none;" onclick="recoverFailedJobNow()">Recover Job</button>
                     <button class="btn danger" id="btn-clean-temp-done" style="display: none;" onclick="cleanFailedRipTempFiles()">Clean Up Temp Files</button>
                     <button class="btn" id="btn-done-logs" style="display: none;" onclick="toggleDoneLogs()">Show Logs</button>
-                    <button class="btn" id="btn-open-settings-done" style="display: none;" onclick="openRipSettings()">⚙ Check Paths</button>
+                    <button class="btn" id="btn-open-settings-done" style="display: none;" onclick="openRipSettings()">⚙ Settings</button>
                     <button class="btn" onclick="ripAnotherDisc()">Rip Another</button>
                     <button class="btn primary" id="btn-done-home" onclick="finishAndGoHome()">Done</button>
                 </div>
@@ -2018,6 +2034,20 @@
                     <div class="s-row" style="justify-content: flex-end;">
                         <button class="btn" style="padding: 8px 14px;" onclick="resetRipPaths()">Reset Defaults</button>
                         <button class="btn primary" style="padding: 8px 18px;" onclick="saveRipPaths()">Save Paths</button>
+                    </div>
+                </div>
+
+                <!-- RECOVERABLE FAILED JOBS -->
+                <div class="s-card">
+                    <div class="s-row">
+                        <div style="min-width: 0;">
+                            <h3>Recover Failed Jobs</h3>
+                            <div class="s-sub" id="recoverable-jobs-sub">Resume transcoding from extracted MKV files without re-reading the disc</div>
+                        </div>
+                        <button class="btn" style="padding: 7px 12px; font-size: 0.8rem; flex-shrink: 0;" onclick="loadRecoverableJobs()">Scan Temp</button>
+                    </div>
+                    <div id="recoverable-jobs-list" style="display: flex; flex-direction: column; gap: 8px;">
+                        <div class="s-sub">No recoverable temp rips found.</div>
                     </div>
                 </div>
 

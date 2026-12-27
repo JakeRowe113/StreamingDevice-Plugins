@@ -49,6 +49,9 @@
     let tools = { makemkv: null, handbrake: null, ffprobe: null };
     let logLines = [];
     let toastTimer = null;
+    let currentFailedJob = null;
+    let currentPendingTransfer = null;
+    let discoveredRecoverableJobs = [];
 
     function loadConfig() {
         try {
@@ -676,6 +679,7 @@
         detectTools();
         refreshDriveAndSpace();
         loadRipSmbMounts();
+        window.loadRecoverableJobs();
         window.loadRipLogs();
     };
 
@@ -1159,6 +1163,145 @@
         showToast(clean ? 'Pending transfer discarded & temp files cleaned' : 'Pending transfer dismissed (temp files kept)');
     };
 
+    function formatBytesShort(bytes) {
+        const b = Number(bytes || 0);
+        if (b >= 1e9) return `${(b / 1e9).toFixed(2)} GB`;
+        return `${Math.max(1, Math.round(b / 1e6))} MB`;
+    }
+
+    function getPrimaryRecoverableJob() {
+        return currentFailedJob || (discoveredRecoverableJobs.length > 0 ? discoveredRecoverableJobs[0] : null);
+    }
+
+    window.loadRecoverableJobs = async function () {
+        if (!ipcRenderer) return;
+        const listEl = document.getElementById('recoverable-jobs-list');
+        const subEl = document.getElementById('recoverable-jobs-sub');
+        const bases = [cfg.tempMain, cfg.tempAlt].filter(Boolean);
+        try {
+            const res = await ipcRenderer.invoke('rip-disc-scan-recoverable', bases);
+            const jobs = (res && Array.isArray(res.jobs)) ? res.jobs : [];
+            discoveredRecoverableJobs = jobs;
+            renderFailedJobBanner(currentFailedJob, currentPendingTransfer);
+            if (subEl) {
+                subEl.textContent = jobs.length > 0
+                    ? `Found ${jobs.length} extracted rip${jobs.length === 1 ? '' : 's'} ready to resume transcoding`
+                    : 'Resume transcoding from extracted MKV files without re-reading the disc';
+            }
+            if (!listEl) return;
+            if (jobs.length === 0) {
+                listEl.innerHTML = '<div class="s-sub">No recoverable temp rips found.</div>';
+                return;
+            }
+            listEl.innerHTML = jobs.map((j, idx) => {
+                const sizeStr = formatBytesShort(j.totalSizeBytes);
+                const meta = [
+                    j.mode === 'tv' ? 'TV Show' : 'Movie',
+                    sizeStr,
+                    j.error ? j.error : 'Ready to transcode'
+                ].filter(Boolean).join(' • ');
+                return `
+                    <div class="s-row" style="padding: 10px 14px; background: #09090c; border: 1px solid var(--border); border-radius: 10px;">
+                        <div style="min-width: 0; flex: 1;">
+                            <div style="font-size: 0.88rem; font-weight: 650; color: #f4f4f5;">${escapeHtml(j.summary || j.id)}</div>
+                            <div class="s-sub" style="margin-top: 2px; word-break: break-all;">${escapeHtml(meta)}</div>
+                        </div>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0;">
+                            <button class="btn primary" style="padding: 6px 12px; font-size: 0.78rem;" onclick="recoverFailedJobNow(${idx})">Recover</button>
+                            <button class="btn danger" style="padding: 6px 11px; font-size: 0.78rem;" onclick="discardFailedJob(${idx}, true)">Delete</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        } catch (e) {
+            if (listEl) listEl.innerHTML = '<div class="s-sub">Could not scan temp folders.</div>';
+        }
+    };
+
+    window.recoverFailedJobNow = async function (jobIndex = null) {
+        if (!ipcRenderer) return;
+        const job = (typeof jobIndex === 'number' && discoveredRecoverableJobs[jobIndex])
+            ? discoveredRecoverableJobs[jobIndex]
+            : getPrimaryRecoverableJob();
+        if (!job) {
+            showToast('No recoverable failed job found.');
+            return;
+        }
+        const payload = {
+            tempDir: job.tempDir,
+            movieLib: cfg.movieLib,
+            tvLib: cfg.tvLib,
+            uhdMode: cfg.uhdMode,
+            hwAccel: cfg.hwAccel
+        };
+        if (job.mode === 'movie' && (!job.year || job.needsYear)) {
+            const titleVal = window.prompt('Confirm Movie Title for recovery:', job.movie || '');
+            if (titleVal === null) return;
+            const yearVal = window.prompt('Enter Movie Release Year (e.g. 2016):', job.year || '');
+            if (yearVal === null || !/^\d{4}$/.test(yearVal.trim())) {
+                showToast('Valid 4-digit release year required to recover movie.');
+                return;
+            }
+            payload.movie = titleVal.trim() || job.movie;
+            payload.year = yearVal.trim();
+        }
+        window.closeRipSettings();
+        const res = await ipcRenderer.invoke('rip-disc-recover-job', payload).catch(err => ({ ok: false, message: err.message }));
+        if (res && res.ok) {
+            if (res.state) applyBackgroundRipState(res.state);
+            showToast(`Recovering: ${job.summary || job.id}`);
+        } else {
+            showToast((res && res.message) || 'Could not recover failed job.');
+        }
+    };
+
+    window.discardFailedJob = async function (jobIndex = null, forceClean = false) {
+        if (!ipcRenderer) return;
+        const job = (typeof jobIndex === 'number' && discoveredRecoverableJobs[jobIndex])
+            ? discoveredRecoverableJobs[jobIndex]
+            : getPrimaryRecoverableJob();
+        if (!job) return;
+        const clean = forceClean
+            ? window.confirm(`Delete temporary .mkv files in ${job.id} (${formatBytesShort(job.totalSizeBytes)})?`)
+            : window.confirm('Also delete the temporary .mkv files to free up disk space?');
+        if (forceClean && !clean) return;
+        const res = await ipcRenderer.invoke('rip-disc-discard-failed', {
+            tempDir: job.tempDir,
+            cleanTemp: clean
+        }).catch(() => null);
+        if (res && res.state) applyBackgroundRipState(res.state);
+        await window.loadRecoverableJobs();
+        refreshDriveAndSpace();
+        showToast(clean ? 'Failed job discarded & temp files cleaned' : 'Failed job dismissed (temp files kept)');
+    };
+
+    function renderFailedJobBanner(failedJob, pendingTransfer = null) {
+        const banner = document.getElementById('failed-job-banner');
+        const text = document.getElementById('failed-job-text');
+        const recoverDoneBtn = document.getElementById('btn-recover-job-done');
+        const settingsDoneBtn = document.getElementById('btn-open-settings-done');
+        const doneHomeBtn = document.getElementById('btn-done-home');
+
+        const hasPending = Boolean(pendingTransfer && Array.isArray(pendingTransfer.files) && pendingTransfer.files.length > 0);
+        const job = failedJob || (discoveredRecoverableJobs.length > 0 ? discoveredRecoverableJobs[0] : null);
+        const hasFailed = Boolean(job && job.tempDir && !hasPending);
+
+        if (banner && text) {
+            if (hasFailed) {
+                const sizeStr = formatBytesShort(job.totalSizeBytes);
+                const extraCount = discoveredRecoverableJobs.length > 1 ? ` (+${discoveredRecoverableJobs.length - 1} more in Settings)` : '';
+                const errStr = job.error ? ` — ${job.error}` : '';
+                text.textContent = `${job.summary || job.id} (${sizeStr} extracted)${errStr}${extraCount}`;
+                banner.style.display = 'flex';
+            } else {
+                banner.style.display = 'none';
+            }
+        }
+        if (recoverDoneBtn) recoverDoneBtn.style.display = (hasFailed && Boolean(failedJob)) ? '' : 'none';
+        if (settingsDoneBtn) settingsDoneBtn.style.display = (hasPending || (hasFailed && Boolean(failedJob))) ? '' : 'none';
+        if (doneHomeBtn) doneHomeBtn.className = (hasPending || (hasFailed && Boolean(failedJob))) ? 'btn' : 'btn primary';
+    }
+
     window.cleanFailedRipTempFiles = async function () {
         if (!ipcRenderer) return;
         const btn = document.getElementById('btn-clean-temp-done');
@@ -1603,7 +1746,10 @@
             : Boolean(st.active && st.discEjected && !anyQueueReading);
         if (!st.active) queueMode = false;
         setBusy(Boolean(st.active) && !queueMode);
+        currentFailedJob = st.failedJob || null;
+        currentPendingTransfer = st.pendingTransfer || null;
         renderPendingTransferBanner(st.pendingTransfer);
+        renderFailedJobBanner(currentFailedJob, currentPendingTransfer);
         updateQueueUi();
 
         const cleanBtn = document.getElementById('btn-clean-temp-done');
@@ -1643,6 +1789,7 @@
                 showDoneScreen(Boolean(st.success), st.doneTitle || 'Finished', st.doneSub || '');
             }
             refreshDriveAndSpace();
+            window.loadRecoverableJobs();
         }
     }
 
@@ -1886,7 +2033,10 @@
     initRipBgm();
     if (ipcRenderer) {
         ipcRenderer.on('rip-disc-state', (_e, st) => applyBackgroundRipState(st));
-        ipcRenderer.invoke('rip-disc-get-state').then(applyBackgroundRipState).catch(() => {});
+        ipcRenderer.invoke('rip-disc-get-state').then(st => {
+            applyBackgroundRipState(st);
+            window.loadRecoverableJobs();
+        }).catch(() => {});
     }
     setInterval(() => {
         if (!activeJob || queueMode) refreshDriveAndSpace();
