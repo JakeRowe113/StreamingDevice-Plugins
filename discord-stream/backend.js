@@ -29,11 +29,11 @@ const CONFIG_PATH = path.join(os.homedir(), '.config', 'streaming-device', 'disc
 const CHROME_LINUX_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const POPUP_SIZES = {
-  sm: { width: 320, height: 214 }, // 320x180 (16:9) + 34px header
-  md: { width: 440, height: 282 }, // 440x248 (16:9) + 34px header
-  lg: { width: 600, height: 372 }  // 600x338 (16:9) + 34px header
+  sm: { width: 340, height: 226 },
+  md: { width: 480, height: 304 },
+  lg: { width: 660, height: 406 }
 };
-const PILL_SIZE = { width: 256, height: 46 };
+const PILL_SIZE = { width: 276, height: 46 };
 const SCREEN_MARGIN = 12;
 
 const DEFAULT_CONFIG = {
@@ -105,6 +105,7 @@ function init(hostApi) {
     cameraOn: false,
     activeCameras: 0,
     cameraNames: [],
+    participants: [],
     audioAttached: false,
     audioBridgeReady: false,
     audioBridgeError: '',
@@ -520,7 +521,7 @@ function init(hostApi) {
     configureSession();
 
     const win = new BrowserWindow({
-      width: 1120,
+      width: 1280,
       height: 720,
       show: false,
       frame: false,
@@ -569,6 +570,7 @@ function init(hostApi) {
 
     win.webContents.on('did-finish-load', () => {
       state.loading = false;
+      ensureHardwareSinkKnown().catch(() => {});
       pushConfigToDiscord();
       checkUrlLoggedIn();
       broadcastState();
@@ -589,6 +591,7 @@ function init(hostApi) {
       state.cameraOn = false;
       state.activeCameras = 0;
       state.cameraNames = [];
+      state.participants = [];
       syncFlyoutLayout();
       audioBridge.teardown().catch(() => {});
       audioBridgeReady = false;
@@ -603,18 +606,35 @@ function init(hostApi) {
     return win;
   }
 
+  async function ensureHardwareSinkKnown() {
+    if (!hwSinkDesc) {
+      const hw = await audioBridge.getHardwareSinkInfo().catch(() => null);
+      if (hw && hw.desc) {
+        hwSinkDesc = hw.desc;
+        pushConfigToDiscord();
+      }
+    }
+    return hwSinkDesc;
+  }
+
   async function prepareAudioIfEnabled() {
+    // Always identify and push real hardware TV output sink FIRST so Discord voice playback
+    // is pinned directly to hardware speakers BEFORE PipeWire switches default sink!
+    await ensureHardwareSinkKnown();
     if (!config.includeAudio) {
       audioBridgeReady = false;
       audioBridgeError = '';
-      hwSinkDesc = '';
       pushConfigToDiscord();
       return;
+    }
+    if (config.echoFree) {
+      // Give discordWin a brief moment to lock setSinkId onto hardware speakers before virtual sink activates
+      await new Promise(r => setTimeout(r, 180));
     }
     const res = await audioBridge.ensureReady({ echoFree: Boolean(config.echoFree) });
     audioBridgeReady = Boolean(res.ok);
     audioBridgeError = res.ok ? '' : (res.reason || 'Audio bridge unavailable');
-    hwSinkDesc = res.hwSinkDesc || '';
+    if (res.hwSinkDesc) hwSinkDesc = res.hwSinkDesc;
     pushConfigToDiscord();
     if (res.ok) await new Promise(r => setTimeout(r, 260));
   }
@@ -754,6 +774,16 @@ function init(hostApi) {
     state.cameraOn = Boolean(incoming.cameraOn);
     state.activeCameras = Math.max(0, Number(incoming.activeCameras) || 0);
     state.cameraNames = Array.isArray(incoming.cameraNames) ? incoming.cameraNames.slice(0, 12) : [];
+    state.participants = Array.isArray(incoming.participants)
+      ? incoming.participants.slice(0, 20).map(p => ({
+        id: String((p && p.id) || ''),
+        name: String((p && p.name) || 'Participant'),
+        avatar: String((p && p.avatar) || ''),
+        hasCamera: Boolean(p && p.hasCamera),
+        speaking: Boolean(p && p.speaking),
+        muted: Boolean(p && p.muted)
+      }))
+      : [];
     state.audioAttached = Boolean(incoming.audioAttached);
     if (state.streaming) state.lastError = '';
 
@@ -769,7 +799,6 @@ function init(hostApi) {
     } else if (wasStreaming && !state.streaming) {
       audioBridge.teardown().catch(() => {});
       audioBridgeReady = false;
-      hwSinkDesc = '';
     }
 
     let layoutChanged = false;
@@ -824,7 +853,6 @@ function init(hostApi) {
       state.audioAttached = false;
       audioBridge.teardown().catch(() => {});
       audioBridgeReady = false;
-      hwSinkDesc = '';
       syncFlyoutLayout();
       broadcastState();
     }
@@ -865,6 +893,7 @@ function init(hostApi) {
     if (channelName) config.lastChannelName = channelName;
     saveConfig(config);
 
+    await ensureHardwareSinkKnown();
     if (autoStream) {
       await prepareAudioIfEnabled();
     }
@@ -994,7 +1023,6 @@ function init(hostApi) {
     const res = await runDiscordAction('stopStream');
     await audioBridge.teardown().catch(() => {});
     audioBridgeReady = false;
-    hwSinkDesc = '';
     state.streaming = false;
     state.audioAttached = false;
     syncFlyoutLayout();
@@ -1020,6 +1048,7 @@ function init(hostApi) {
     state.cameraOn = false;
     state.activeCameras = 0;
     state.cameraNames = [];
+    state.participants = [];
     state.channelName = '';
     state.guildName = '';
     state.audioAttached = false;
@@ -1057,6 +1086,7 @@ function init(hostApi) {
     state.cameraOn = false;
     state.activeCameras = 0;
     state.cameraNames = [];
+    state.participants = [];
     state.channelName = '';
     state.guildName = '';
     syncFlyoutLayout();

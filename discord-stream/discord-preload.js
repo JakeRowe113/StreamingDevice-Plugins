@@ -1,19 +1,26 @@
 /**
- * discord-stream/discord-preload.js (v3.2.0)
- * Resilient, W3C-standard WebRTC & channel automation hook for https://discord.com/app.
+ * discord-stream/discord-preload.js (v3.3.0)
+ * Resilient, W3C-standard WebRTC, echo-free audio, multi-camera & voice participant
+ * hook for https://discord.com/app.
  *
- * Resilience & Architecture Guarantees:
+ * Key Guarantees:
  * 1. Injected immediately at preload top-level (BEFORE Discord's bundles execute)
- *    so window.RTCPeerConnection, Document visibility, and mediaDevices are hooked
- *    from frame zero.
- * 2. Spoofs document.hidden = false / visibilityState = 'visible' so Discord's SFU
- *    NEVER pauses remote camera video subscriptions while discordWin is hidden.
- * 3. Intercepts ALL incoming remote WebRTC video tracks via standard RTCPeerConnection
- *    (zero reliance on fragile Discord CSS classes or native Popout windows) and
- *    relays them over a localhost loopback RTCPeerConnection directly to flyoutWin.
- * 4. Calls origGetDisplayMedia({ video: true, audio: false }) synchronously on line 1
- *    so Chromium's transient user gesture NEVER expires, then attaches PipeWire
- *    48kHz stereo system audio and routes Discord voice audio to hardware speakers.
+ *    so RTCPeerConnection, Document visibility, Audio/AudioContext, setSinkId, and
+ *    mediaDevices are hooked from frame zero.
+ * 2. Triple-Layer Echo / Loopback Prevention:
+ *    - Tracks EVERY HTMLMediaElement (including detached `new Audio()`) and AudioContext,
+ *      intercepts `setSinkId()` to block resets to `'default'`, and pins Discord voice
+ *      playback strictly to the real hardware TV output sink immediately on config update.
+ *    - Protects `getUserMedia({ audio })` so Discord can NEVER open a Linux `.monitor`
+ *      source or `StreamingDevice_System_Audio` as a microphone (uses a real physical mic
+ *      when present, or pure digital silence when no mic is plugged in).
+ * 3. Rock-Solid Multi-Camera Relay:
+ *    - Uses dedicated `sendonly` RTCRtpTransceivers per active remote camera track with
+ *      deterministic Unified Plan `mid` mapping so 1, 2, 3, 4, 6+ simultaneous cameras
+ *      mount, renegotiate, and tear down cleanly without stale-track bugs.
+ * 4. Voice-Only Participant Indicators:
+ *    - Resiliently reads voice channel participants (avatars, names, speaking state,
+ *      muted state, camera state) from both the Voice Stage and sidebar user list.
  */
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
@@ -22,6 +29,7 @@ let currentConfig = {
   fps: 30,
   includeAudio: true,
   echoFree: true,
+  docked: false,
   micDeviceId: '',
   camDeviceId: '',
   audioSourceLabel: 'StreamingDevice_System_Audio',
@@ -29,11 +37,15 @@ let currentConfig = {
 };
 
 let relayHandler = null;
+let configUpdateHandler = null;
 const pendingRelayMsgs = [];
 
 ipcRenderer.on('discord-stream-config-update', (_e, cfg) => {
   if (cfg && typeof cfg === 'object') {
     currentConfig = Object.assign({}, currentConfig, cfg);
+    if (typeof configUpdateHandler === 'function') {
+      try { configUpdateHandler(Object.assign({}, currentConfig)); } catch (e) {}
+    }
   }
 });
 
@@ -49,6 +61,9 @@ ipcRenderer.on('discord-cam-relay-to-discord', (_e, msg) => {
 
 contextBridge.exposeInMainWorld('__sdDiscordBridge', {
   getConfig: () => Object.assign({}, currentConfig),
+  onConfigUpdate: (cb) => {
+    configUpdateHandler = typeof cb === 'function' ? cb : null;
+  },
   reportStatus: (status) => {
     try { ipcRenderer.send('discord-stream-internal-status', status); } catch (e) {}
   },
@@ -97,7 +112,7 @@ const MAIN_WORLD_HOOK = `
   } catch (e) {}
 
   // =========================================================================
-  // 2. STATE & TRACK REGISTRIES
+  // 2. STATE & REGISTRIES
   // =========================================================================
   let activeDisplayStream = null;
   let activeAudioStream = null;
@@ -107,8 +122,20 @@ const MAIN_WORLD_HOOK = `
 
   const localCameraTrackIds = new Set();
   const discordPCs = new Set();
-  // trackId -> { track, pc, active, muteTimer, stream, relayStreamId, name }
+  // trackId -> { track, pc, active, muteTimer, stream, name, avatar }
   const remoteVideoTracks = new Map();
+
+  // Track EVERY audio element (including detached new Audio()) & AudioContext for echo-free routing
+  const trackedMediaEls = new Set();
+  const trackedAudioContexts = new Set();
+  const origMediaSetSinkId = (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && typeof HTMLMediaElement.prototype.setSinkId === 'function')
+    ? HTMLMediaElement.prototype.setSinkId
+    : null;
+  const OrigAudioContext = window.AudioContext || window.webkitAudioContext || null;
+  const origCtxSetSinkId = (OrigAudioContext && OrigAudioContext.prototype && typeof OrigAudioContext.prototype.setSinkId === 'function')
+    ? OrigAudioContext.prototype.setSinkId
+    : null;
+  let silentMicCtx = null;
 
   // Local loopback WebRTC sender state (discordWin -> flyoutWin)
   const OrigRTCPeerConnection = window.RTCPeerConnection || window.webkitRTCPeerConnection;
@@ -119,7 +146,7 @@ const MAIN_WORLD_HOOK = `
   let relaySyncTimer = null;
   let relayStuckTimer = null;
   let relayPendingIce = [];
-  // trackId -> { sender, relayStream }
+  // trackId -> { sender, transceiver, relayStream }
   const relaySenders = new Map();
 
   function stopCompanionAudio() {
@@ -138,6 +165,56 @@ const MAIN_WORLD_HOOK = `
     if (localCameraTrackIds.has(track.id)) return true;
     if (activeDisplayStream && activeDisplayStream.getTracks().some(t => t.id === track.id)) return true;
     return false;
+  }
+
+  function isMonitorOrVirtualInput(label) {
+    const l = String(label || '').toLowerCase();
+    return (
+      l.includes('monitor of ')
+      || l.includes('.monitor')
+      || l.includes('streamingdevice_system_audio')
+      || l.includes('streamingdevice system audio')
+      || l.includes('streamingdevice_app_audio')
+      || l.includes('sd_discord_sys_audio')
+      || l.includes('sd_discord_app_sink')
+    );
+  }
+
+  function isVirtualOutputLabel(label) {
+    const l = String(label || '').toLowerCase();
+    return (
+      l.includes('streamingdevice_app_audio')
+      || l.includes('streamingdevice app audio')
+      || l.includes('sd_discord_app_sink')
+    );
+  }
+
+  function createSilentMicTrack() {
+    if (typeof OrigAudioContext !== 'function') return null;
+    try {
+      if (!silentMicCtx || silentMicCtx.state === 'closed') {
+        silentMicCtx = new OrigAudioContext();
+      }
+      if (silentMicCtx.state === 'suspended' && typeof silentMicCtx.resume === 'function') {
+        silentMicCtx.resume().catch(() => {});
+      }
+      const osc = silentMicCtx.createOscillator();
+      const gain = silentMicCtx.createGain();
+      gain.gain.value = 0;
+      const dest = silentMicCtx.createMediaStreamDestination();
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start();
+      const track = dest.stream.getAudioTracks()[0];
+      if (track) {
+        track.addEventListener('ended', () => {
+          try { osc.stop(); osc.disconnect(); gain.disconnect(); } catch (e) {}
+        });
+      }
+      return track || null;
+    } catch (e) {
+      return null;
+    }
   }
 
   function hasActiveDiscordVoicePC() {
@@ -165,8 +242,217 @@ const MAIN_WORLD_HOOK = `
   }
 
   // =========================================================================
-  // 3. BEST-EFFORT PARTICIPANT NAME LOOKUP (100% OPTIONAL / RESILIENT)
+  // 3. ECHO-FREE HARDWARE SINK ROUTING (CATCHES DETACHED new Audio() & AudioContext!)
   // =========================================================================
+  function registerMediaEl(el) {
+    if (!el || typeof el !== 'object') return;
+    trackedMediaEls.add(el);
+    if (trackedMediaEls.size > 160) {
+      for (const item of Array.from(trackedMediaEls)) {
+        if (trackedMediaEls.size <= 100) break;
+        if (!item.isConnected && item.paused && !item.srcObject) {
+          trackedMediaEls.delete(item);
+        }
+      }
+    }
+    const cfg = window.__sdDiscordBridge ? window.__sdDiscordBridge.getConfig() : {};
+    if (cfg.echoFree && cachedHwOutputId && origMediaSetSinkId && el.sinkId !== cachedHwOutputId) {
+      origMediaSetSinkId.call(el, cachedHwOutputId).catch(() => {});
+    }
+  }
+
+  async function resolveHwOutputId(hwSinkDesc, forceRefresh = false) {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') return '';
+    const desc = String(hwSinkDesc || '').trim();
+    if (!forceRefresh && desc === lastHwSinkDesc && cachedHwOutputId) return cachedHwOutputId;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const outputs = devices.filter(d => d.kind === 'audiooutput');
+      const realOutputs = outputs.filter(d =>
+        d.deviceId
+        && d.deviceId !== 'default'
+        && d.deviceId !== 'communications'
+        && !isVirtualOutputLabel(d.label)
+      );
+      if (realOutputs.length === 0) return cachedHwOutputId;
+
+      let hit = null;
+      if (desc) {
+        const target = desc.toLowerCase();
+        hit = realOutputs.find(d => (d.label || '').toLowerCase().includes(target));
+        if (!hit) {
+          const words = target.split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+          let bestScore = 0;
+          for (const d of realOutputs) {
+            const lbl = (d.label || '').toLowerCase();
+            const score = words.reduce((acc, w) => acc + (lbl.includes(w) ? 1 : 0), 0);
+            if (score > bestScore) {
+              bestScore = score;
+              hit = d;
+            }
+          }
+        }
+      }
+      if (!hit) hit = realOutputs[0];
+      if (hit && hit.deviceId) {
+        cachedHwOutputId = hit.deviceId;
+        lastHwSinkDesc = desc;
+      }
+      return cachedHwOutputId;
+    } catch (e) {}
+    return cachedHwOutputId;
+  }
+
+  async function routeDiscordAudioToHardwareSink(hwSinkDesc, forceRefresh = false) {
+    const cfg = window.__sdDiscordBridge ? window.__sdDiscordBridge.getConfig() : {};
+    if (!cfg.echoFree) return;
+    const outId = await resolveHwOutputId(hwSinkDesc || cfg.hwSinkDesc || '', forceRefresh);
+    if (!outId) return;
+
+    try {
+      if (origMediaSetSinkId) {
+        for (const el of document.querySelectorAll('audio, video')) {
+          trackedMediaEls.add(el);
+        }
+        for (const el of Array.from(trackedMediaEls)) {
+          try {
+            if (el.sinkId !== outId) {
+              origMediaSetSinkId.call(el, outId).catch(() => {});
+            }
+          } catch (e) {}
+        }
+      }
+      if (origCtxSetSinkId) {
+        for (const ctx of Array.from(trackedAudioContexts)) {
+          if (ctx.state === 'closed') {
+            trackedAudioContexts.delete(ctx);
+            continue;
+          }
+          try {
+            if (ctx.sinkId !== outId) {
+              origCtxSetSinkId.call(ctx, outId).catch(() => {});
+            }
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
+  }
+
+  // Hook window.Audio, document.createElement, HTMLMediaElement.play & setSinkId, and AudioContext
+  try {
+    if (typeof window.Audio === 'function' && !window.Audio.__sdPatched) {
+      const OrigAudio = window.Audio;
+      function WrappedAudio(...args) {
+        const el = new OrigAudio(...args);
+        registerMediaEl(el);
+        return el;
+      }
+      WrappedAudio.prototype = OrigAudio.prototype;
+      Object.setPrototypeOf(WrappedAudio, OrigAudio);
+      WrappedAudio.__sdPatched = true;
+      window.Audio = WrappedAudio;
+    }
+
+    if (Document.prototype && typeof Document.prototype.createElement === 'function' && !Document.prototype.createElement.__sdPatched) {
+      const origCreateEl = Document.prototype.createElement;
+      const wrappedCreateEl = function (tagName, options) {
+        const el = origCreateEl.call(this, tagName, options);
+        if (typeof tagName === 'string') {
+          const low = tagName.toLowerCase();
+          if (low === 'audio' || low === 'video') registerMediaEl(el);
+        }
+        return el;
+      };
+      wrappedCreateEl.__sdPatched = true;
+      Document.prototype.createElement = wrappedCreateEl;
+    }
+
+    if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype) {
+      const origPlay = HTMLMediaElement.prototype.play;
+      if (typeof origPlay === 'function' && !origPlay.__sdAudioPatched) {
+        const wrappedPlay = function (...args) {
+          registerMediaEl(this);
+          return origPlay.apply(this, args);
+        };
+        wrappedPlay.__sdAudioPatched = true;
+        HTMLMediaElement.prototype.play = wrappedPlay;
+      }
+
+      if (origMediaSetSinkId && !origMediaSetSinkId.__sdPatched) {
+        const wrappedSetSinkId = function (sinkId) {
+          trackedMediaEls.add(this);
+          const cfg = window.__sdDiscordBridge ? window.__sdDiscordBridge.getConfig() : {};
+          if (cfg.echoFree && cachedHwOutputId && (!sinkId || sinkId === 'default' || sinkId === 'communications')) {
+            return origMediaSetSinkId.call(this, cachedHwOutputId);
+          }
+          return origMediaSetSinkId.call(this, sinkId);
+        };
+        wrappedSetSinkId.__sdPatched = true;
+        HTMLMediaElement.prototype.setSinkId = wrappedSetSinkId;
+      }
+    }
+
+    if (typeof OrigAudioContext === 'function' && !OrigAudioContext.__sdPatched) {
+      function WrappedAudioContext(...args) {
+        const ctx = new OrigAudioContext(...args);
+        trackedAudioContexts.add(ctx);
+        const cfg = window.__sdDiscordBridge ? window.__sdDiscordBridge.getConfig() : {};
+        if (cfg.echoFree && cachedHwOutputId && origCtxSetSinkId) {
+          origCtxSetSinkId.call(ctx, cachedHwOutputId).catch(() => {});
+        }
+        return ctx;
+      }
+      WrappedAudioContext.prototype = OrigAudioContext.prototype;
+      Object.setPrototypeOf(WrappedAudioContext, OrigAudioContext);
+      WrappedAudioContext.__sdPatched = true;
+      window.AudioContext = WrappedAudioContext;
+      if (window.webkitAudioContext) window.webkitAudioContext = WrappedAudioContext;
+
+      if (origCtxSetSinkId && !origCtxSetSinkId.__sdPatched) {
+        const wrappedCtxSetSinkId = function (sinkId) {
+          const cfg = window.__sdDiscordBridge ? window.__sdDiscordBridge.getConfig() : {};
+          if (cfg.echoFree && cachedHwOutputId && (!sinkId || sinkId === 'default' || sinkId === 'communications')) {
+            return origCtxSetSinkId.call(this, cachedHwOutputId);
+          }
+          return origCtxSetSinkId.call(this, sinkId);
+        };
+        wrappedCtxSetSinkId.__sdPatched = true;
+        OrigAudioContext.prototype.setSinkId = wrappedCtxSetSinkId;
+      }
+    }
+  } catch (e) {}
+
+  if (window.__sdDiscordBridge && typeof window.__sdDiscordBridge.onConfigUpdate === 'function') {
+    window.__sdDiscordBridge.onConfigUpdate((cfg) => {
+      if (cfg && cfg.echoFree && cfg.hwSinkDesc) {
+        routeDiscordAudioToHardwareSink(cfg.hwSinkDesc, true);
+      }
+    });
+  }
+
+  // =========================================================================
+  // 4. BEST-EFFORT PARTICIPANT NAME & AVATAR EXTRACTION (RESILIENT)
+  // =========================================================================
+  function extractAvatarUrl(container) {
+    if (!container) return '';
+    try {
+      const imgs = container.querySelectorAll('img[src]');
+      for (const img of imgs) {
+        const src = img.getAttribute('src') || '';
+        if (/discordapp\\.com\\/(avatars|embed\\/avatars|guilds\\/\\d+\\/users\\/\\d+\\/avatars)/i.test(src)) {
+          return src;
+        }
+      }
+      const bgEls = container.querySelectorAll('[style*="discordapp.com"]');
+      for (const el of bgEls) {
+        const bg = (el.style && el.style.backgroundImage) || el.getAttribute('style') || '';
+        const m = bg.match(/url\\(["']?(https?:\\/\\/[^"')]+discordapp\\.com\\/[^"')]+)["']?\\)/i);
+        if (m && m[1]) return m[1];
+      }
+    } catch (e) {}
+    return '';
+  }
+
   function guessNameForTrack(track) {
     try {
       const videos = document.querySelectorAll('video');
@@ -177,29 +463,248 @@ const MAIN_WORLD_HOOK = `
 
         let el = v.parentElement;
         for (let depth = 0; depth < 6 && el; depth++, el = el.parentElement) {
-          // Look for semantic overlay text / aria-label on tile container
+          if (el.querySelectorAll('video').length > 1) break;
           const aria = (el.getAttribute('aria-label') || '').trim();
           if (aria && aria.length < 48 && !/video|camera|stream|fullscreen|pop out|mute|deafen|watch/i.test(aria)) {
             return aria.replace(/,\\s*(speaking|muted|deafened|camera).*$/i, '').trim();
           }
-          // Look for small name tag span/div inside the tile (not buttons)
           const candidates = el.querySelectorAll('span, div');
           for (const c of candidates) {
             if (c.children.length > 0) continue;
             if (c.closest('button, [role="button"]')) continue;
             const txt = (c.textContent || '').trim();
             if (txt && txt.length >= 2 && txt.length <= 32 && !/^(LIVE|HD|SD|FPS|1080p|720p|480p|Watch Stream|Join Stream)$/i.test(txt)) {
-              // Ensure this element isn't shared across multiple videos
-              if (el.querySelectorAll('video').length <= 1) return txt;
+              return txt;
             }
           }
-          if (el.querySelectorAll('video').length > 1) break;
         }
       }
     } catch (e) {}
     return '';
   }
 
+  function detectSelfIdentity() {
+    let selfName = '';
+    let selfAvatar = '';
+    try {
+      const settingsBtn = document.querySelector('button[aria-label="User Settings"], [role="button"][aria-label="User Settings"]');
+      let el = settingsBtn ? settingsBtn.parentElement : null;
+      for (let depth = 0; depth < 5 && el; depth++, el = el.parentElement) {
+        const av = extractAvatarUrl(el);
+        if (av) {
+          selfAvatar = av;
+          const texts = [];
+          for (const n of el.querySelectorAll('div, span')) {
+            if (n.children.length > 0) continue;
+            if (n.closest('button[aria-label="Mute"], button[aria-label="Unmute"], button[aria-label="Deafen"], button[aria-label="Undeafen"], button[aria-label="User Settings"]')) continue;
+            const t = (n.textContent || '').trim();
+            if (t && t.length >= 1 && t.length <= 36 && !/^(Online|Idle|Do Not Disturb|Invisible|Offline)$/i.test(t)) {
+              texts.push(t);
+            }
+          }
+          if (texts.length > 0) selfName = texts[0];
+          break;
+        }
+      }
+    } catch (e) {}
+    return { selfName, selfAvatar };
+  }
+
+  function isElementSpeaking(container) {
+    if (!container) return false;
+    try {
+      if (container.className && typeof container.className === 'string' && /speaking/i.test(container.className)) {
+        return true;
+      }
+      if (container.querySelector('[class*="speaking" i], [class*="Speaking"]')) {
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function isElementMuted(container) {
+    if (!container) return false;
+    try {
+      const aria = (container.getAttribute('aria-label') || '').toLowerCase();
+      if (aria.includes('muted') || aria.includes('deafened')) return true;
+      if (container.querySelector('[aria-label*="Muted" i], [aria-label*="Deafened" i]')) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function readVoiceParticipants(activeRemoteCams) {
+    const byKey = new Map(); // normalized key -> { id, name, avatar, hasCamera, speaking, muted, isSelf }
+    const { selfName, selfAvatar } = detectSelfIdentity();
+    const selfNameLow = selfName.toLowerCase();
+    const selfAvatarBase = selfAvatar ? selfAvatar.split('?')[0] : '';
+
+    const remoteCamNameSet = new Set(
+      (activeRemoteCams || [])
+        .map(r => String((r && r.name) || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    const mergeParticipant = (raw) => {
+      const name = String(raw.name || '').trim();
+      const avatar = String(raw.avatar || '').trim();
+      if (!name && !avatar) return;
+      const key = (name || avatar.split('?')[0]).toLowerCase();
+      const isSelf = Boolean(
+        (selfNameLow && name.toLowerCase() === selfNameLow)
+        || (selfAvatarBase && avatar && avatar.split('?')[0] === selfAvatarBase)
+      );
+
+      let entry = byKey.get(key);
+      if (!entry && avatar) {
+        const avBase = avatar.split('?')[0];
+        for (const existing of byKey.values()) {
+          if (existing.avatar && existing.avatar.split('?')[0] === avBase) {
+            entry = existing;
+            break;
+          }
+        }
+      }
+      if (!entry) {
+        entry = {
+          id: key,
+          name: name || 'Participant',
+          avatar: avatar || '',
+          hasCamera: Boolean(raw.hasCamera),
+          speaking: Boolean(raw.speaking),
+          muted: Boolean(raw.muted),
+          isSelf
+        };
+        byKey.set(key, entry);
+      } else {
+        if (name && entry.name === 'Participant') entry.name = name;
+        if (avatar && !entry.avatar) entry.avatar = avatar;
+        if (raw.hasCamera) entry.hasCamera = true;
+        if (raw.speaking) entry.speaking = true;
+        if (raw.muted) entry.muted = true;
+        if (isSelf) entry.isSelf = true;
+      }
+    };
+
+    // Strategy A: Connected Voice Channel user list in left sidebar
+    try {
+      const m = (lastConnectedPath || '').match(/^\\/channels\\/(\\d+)\\/(\\d+)/);
+      const cid = m ? m[2] : '';
+      let chItem = cid
+        ? (document.querySelector('[data-list-item-id="channels___' + cid + '"]') || document.querySelector('a[href="' + lastConnectedPath + '"]'))
+        : null;
+      if (chItem) {
+        let wrapper = chItem.closest('li') || chItem.parentElement;
+        for (let up = 0; up < 3 && wrapper; up++) {
+          const rows = wrapper.querySelectorAll('[class*="voiceUser"], [class*="list_"] > div, [class*="list_"] > li');
+          if (rows.length > 0) {
+            for (const row of rows) {
+              if (row === chItem || row.contains(chItem) || chItem.contains(row)) continue;
+              const av = extractAvatarUrl(row);
+              const isVoiceUserRow = Boolean(row.className && typeof row.className === 'string' && /voiceUser/i.test(row.className));
+              if (!av && !isVoiceUserRow) continue;
+              let nm = '';
+              const un = row.querySelector('[class*="username"], [class*="name_"]');
+              if (un) nm = (un.textContent || '').trim();
+              if (!nm) {
+                const aria = (row.getAttribute('aria-label') || row.getAttribute('data-dnd-name') || '').trim();
+                if (aria) nm = aria.split(',')[0].trim();
+              }
+              if (!nm && av) {
+                for (const s of row.querySelectorAll('span, div')) {
+                  if (s.children.length > 0 || s.closest('button')) continue;
+                  const t = (s.textContent || '').trim();
+                  if (t && t.length <= 36 && !/^(LIVE|HD|SD)$/i.test(t)) { nm = t; break; }
+                }
+              }
+              if (nm || av) {
+                mergeParticipant({
+                  name: nm,
+                  avatar: av,
+                  hasCamera: remoteCamNameSet.has(nm.toLowerCase()),
+                  speaking: isElementSpeaking(row),
+                  muted: isElementMuted(row)
+                });
+              }
+            }
+            if (byKey.size > 0) break;
+          }
+          wrapper = wrapper.parentElement;
+        }
+      }
+    } catch (e) {}
+
+    // Strategy B: Voice Call Stage tiles inside <main> (catches both camera & avatar-only tiles)
+    try {
+      const mainEl = document.querySelector('main') || document.body;
+      if (mainEl) {
+        const stageAvatars = mainEl.querySelectorAll('img[src*="discordapp.com/avatars"], img[src*="discordapp.com/embed/avatars"], img[src*="discordapp.com/guilds/"]');
+        for (const img of stageAvatars) {
+          // Skip message chat avatars or tiny icons (< 24px) when possible
+          const rect = typeof img.getBoundingClientRect === 'function' ? img.getBoundingClientRect() : { width: 48, height: 48 };
+          if (rect.width > 0 && rect.width < 28) continue;
+          if (img.closest('[role="log"], [class*="chatContent"], [class*="messagesWrapper"]')) continue;
+
+          let tile = img.parentElement;
+          for (let d = 0; d < 6 && tile; d++, tile = tile.parentElement) {
+            const tileAvs = tile.querySelectorAll('img[src*="discordapp.com/"]');
+            if (tileAvs.length > 1) {
+              tile = null;
+              break;
+            }
+            const rectT = typeof tile.getBoundingClientRect === 'function' ? tile.getBoundingClientRect() : { width: 0, height: 0 };
+            if (rectT.width >= 90 && rectT.height >= 70) break;
+          }
+          if (!tile) continue;
+
+          let nm = '';
+          const aria = (tile.getAttribute('aria-label') || img.getAttribute('alt') || '').trim();
+          if (aria && aria.length < 48 && !/avatar|icon|image|button/i.test(aria)) {
+            nm = aria.split(',')[0].trim();
+          }
+          if (!nm) {
+            for (const c of tile.querySelectorAll('span, div')) {
+              if (c.children.length > 0 || c.closest('button, [role="button"]')) continue;
+              const txt = (c.textContent || '').trim();
+              if (txt && txt.length >= 1 && txt.length <= 36 && !/^(LIVE|HD|SD|Watch Stream|Join Stream)$/i.test(txt)) {
+                nm = txt;
+                break;
+              }
+            }
+          }
+          const tileVideo = tile.querySelector('video');
+          const hasLiveRemoteVid = Boolean(
+            tileVideo
+            && tileVideo.srcObject
+            && tileVideo.srcObject !== activeDisplayStream
+            && tileVideo.srcObject.getVideoTracks
+            && tileVideo.srcObject.getVideoTracks().some(t => t.readyState === 'live' && !t.muted && !isOwnTrack(t))
+          );
+
+          mergeParticipant({
+            name: nm,
+            avatar: img.getAttribute('src') || '',
+            hasCamera: hasLiveRemoteVid || (nm && remoteCamNameSet.has(nm.toLowerCase())),
+            speaking: isElementSpeaking(tile),
+            muted: isElementMuted(tile)
+          });
+        }
+      }
+    } catch (e) {}
+
+    // Ensure every active remote cam has hasCamera=true on matching participant
+    for (const entry of byKey.values()) {
+      if (remoteCamNameSet.has(entry.name.toLowerCase())) {
+        entry.hasCamera = true;
+      }
+    }
+
+    return Array.from(byKey.values()).filter(p => !p.isSelf);
+  }
+
+  // =========================================================================
+  // 5. REMOTE VIDEO TRACK REGISTRY (MULTI-CAMERA SAFE)
+  // =========================================================================
   function getActiveRemoteEntries() {
     const out = [];
     for (const [id, rec] of Array.from(remoteVideoTracks.entries())) {
@@ -257,7 +762,6 @@ const MAIN_WORLD_HOOK = `
 
     track.addEventListener('mute', () => {
       if (rec.muteTimer) clearTimeout(rec.muteTimer);
-      // Brief grace period so momentary network hiccups don't flicker tiles
       rec.muteTimer = setTimeout(() => {
         rec.muteTimer = null;
         if (track.muted || track.readyState !== 'live') {
@@ -308,7 +812,6 @@ const MAIN_WORLD_HOOK = `
     }
   }
 
-  // Fallback scan of <video> elements (catches any track created before hook or via non-standard path)
   function scanVideoElementsFallback() {
     let foundNew = false;
     try {
@@ -344,15 +847,11 @@ const MAIN_WORLD_HOOK = `
   }
 
   // =========================================================================
-  // 4. WRAP window.RTCPeerConnection (W3C STANDARD — UPDATE RESILIENT!)
+  // 6. WRAP window.RTCPeerConnection (W3C STANDARD — UPDATE RESILIENT!)
   // =========================================================================
   if (typeof OrigRTCPeerConnection === 'function' && !OrigRTCPeerConnection.__sdWrapped) {
     function WrappedRTCPeerConnection(...args) {
       const pc = new OrigRTCPeerConnection(...args);
-      // Do not intercept our own loopback relay PC
-      if (args[0] && args[0].__sdInternalRelay) {
-        return pc;
-      }
       discordPCs.add(pc);
       pc.addEventListener('track', (ev) => {
         if (ev && ev.track && ev.track.kind === 'video') {
@@ -384,7 +883,7 @@ const MAIN_WORLD_HOOK = `
   }
 
   // =========================================================================
-  // 5. LOCAL LOOPBACK WEBRTC CAMERA RELAY (discordWin -> flyoutWin)
+  // 7. LOCAL LOOPBACK MULTI-CAMERA WEBRTC RELAY (discordWin -> flyoutWin)
   // =========================================================================
   function sendToFlyout(msg) {
     if (window.__sdDiscordBridge && typeof window.__sdDiscordBridge.sendRelayToFlyout === 'function') {
@@ -414,7 +913,7 @@ const MAIN_WORLD_HOOK = `
     let idx = 1;
     for (const [trackId, info] of relaySenders.entries()) {
       const rec = remoteVideoTracks.get(trackId);
-      const trans = transceivers.find(t => t.sender === info.sender);
+      const trans = info.transceiver || transceivers.find(t => t.sender === info.sender);
       meta[info.relayStream.id] = {
         streamId: info.relayStream.id,
         mid: trans && trans.mid != null ? String(trans.mid) : '',
@@ -505,22 +1004,33 @@ const MAIN_WORLD_HOOK = `
     const activeIds = new Set(activeEntries.map(e => e.track.id));
     let changed = false;
 
-    // Remove senders for tracks that are no longer active
+    // Remove senders for cameras that turned off
     for (const [trackId, info] of Array.from(relaySenders.entries())) {
       if (!activeIds.has(trackId)) {
         try { relayPC.removeTrack(info.sender); } catch (e) {}
+        try { if (info.transceiver) info.transceiver.direction = 'inactive'; } catch (e) {}
         relaySenders.delete(trackId);
         changed = true;
       }
     }
 
-    // Add senders for newly active remote video tracks (each in its own MediaStream for 1-to-1 stream.id mapping)
+    // Add a dedicated sendonly transceiver per active remote camera (clean multi-camera support!)
     for (const rec of activeEntries) {
       if (!relaySenders.has(rec.track.id)) {
         try {
           const relayStream = new MediaStream([rec.track]);
-          const sender = relayPC.addTrack(rec.track, relayStream);
-          relaySenders.set(rec.track.id, { sender, relayStream });
+          let sender = null;
+          let transceiver = null;
+          if (typeof relayPC.addTransceiver === 'function') {
+            transceiver = relayPC.addTransceiver(rec.track, {
+              direction: 'sendonly',
+              streams: [relayStream]
+            });
+            sender = transceiver.sender;
+          } else {
+            sender = relayPC.addTrack(rec.track, relayStream);
+          }
+          relaySenders.set(rec.track.id, { sender, transceiver, relayStream });
           changed = true;
         } catch (e) {}
       }
@@ -625,7 +1135,7 @@ const MAIN_WORLD_HOOK = `
   }
 
   // =========================================================================
-  // 6. SYSTEM AUDIO & HARDWARE SPEAKER ROUTING
+  // 8. SYSTEM AUDIO & LOOPBACK-PROOF MEDIA DEVICES PATCH
   // =========================================================================
   async function findSystemAudioDeviceId(preferredLabel) {
     try {
@@ -645,89 +1155,91 @@ const MAIN_WORLD_HOOK = `
     return '';
   }
 
-  async function resolveHwOutputId(hwSinkDesc) {
-    if (!hwSinkDesc || !navigator.mediaDevices) return '';
-    if (hwSinkDesc === lastHwSinkDesc && cachedHwOutputId) return cachedHwOutputId;
-    try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const outputs = devices.filter(d => d.kind === 'audiooutput');
-      const target = hwSinkDesc.toLowerCase();
-      const hit = outputs.find(d => (d.label || '').toLowerCase().includes(target))
-        || outputs.find(d => d.deviceId !== 'default' && d.deviceId !== 'communications' && !(d.label || '').toLowerCase().includes('streamingdevice_app_audio'));
-      cachedHwOutputId = hit ? hit.deviceId : '';
-      lastHwSinkDesc = hwSinkDesc;
-      return cachedHwOutputId;
-    } catch (e) {}
-    return '';
-  }
-
-  async function routeDiscordAudioToHardwareSink(hwSinkDesc) {
-    if (!hwSinkDesc || !navigator.mediaDevices) return;
-    const outId = await resolveHwOutputId(hwSinkDesc);
-    if (!outId) return;
-    try {
-      const els = document.querySelectorAll('audio, video');
-      for (const el of els) {
-        if (typeof el.setSinkId === 'function' && el.sinkId !== outId) {
-          el.setSinkId(outId).catch(() => {});
-        }
-      }
-    } catch (e) {}
-  }
-
-  // Hook HTMLMediaElement.prototype.play so even detached new Audio() voice playback gets routed
-  try {
-    const origPlay = HTMLMediaElement.prototype.play;
-    if (typeof origPlay === 'function' && !origPlay.__sdAudioPatched) {
-      const wrappedPlay = function (...args) {
-        try {
-          const cfg = window.__sdDiscordBridge ? window.__sdDiscordBridge.getConfig() : {};
-          if (cfg.echoFree && cfg.hwSinkDesc && cachedHwOutputId && typeof this.setSinkId === 'function' && this.sinkId !== cachedHwOutputId) {
-            this.setSinkId(cachedHwOutputId).catch(() => {});
-          }
-        } catch (e) {}
-        return origPlay.apply(this, args);
-      };
-      wrappedPlay.__sdAudioPatched = true;
-      HTMLMediaElement.prototype.play = wrappedPlay;
-    }
-  } catch (e) {}
-
-  // =========================================================================
-  // 7. MEDIA DEVICES PATCH (getUserMedia + gesture-safe getDisplayMedia)
-  // =========================================================================
   function patchMediaDevices() {
     if (!navigator.mediaDevices) return;
 
-    // 1. Honor selected USB mic / camera in getUserMedia and track own local camera IDs
+    // 1. Loopback-proof getUserMedia:
+    //    NEVER lets Discord's microphone open a PipeWire .monitor or StreamingDevice_System_Audio!
     if (typeof navigator.mediaDevices.getUserMedia === 'function' && !navigator.mediaDevices.getUserMedia.__sdPatched) {
       const origGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       const wrappedGUM = async function (constraints) {
-        let isInternal = false;
-        let finalConstraints = constraints;
         if (constraints && typeof constraints === 'object' && constraints.__sdInternal) {
-          isInternal = true;
-          finalConstraints = Object.assign({}, constraints);
-          delete finalConstraints.__sdInternal;
-        } else if (constraints && typeof constraints === 'object') {
-          const cfg = window.__sdDiscordBridge ? window.__sdDiscordBridge.getConfig() : {};
-          const next = Object.assign({}, constraints);
-          if (next.audio && cfg.micDeviceId) {
-            if (next.audio === true) next.audio = { deviceId: { ideal: cfg.micDeviceId } };
-            else if (typeof next.audio === 'object' && !next.audio.deviceId) {
-              next.audio = Object.assign({}, next.audio, { deviceId: { ideal: cfg.micDeviceId } });
-            }
+          const clean = Object.assign({}, constraints);
+          delete clean.__sdInternal;
+          return origGUM(clean);
+        }
+
+        const cfg = window.__sdDiscordBridge ? window.__sdDiscordBridge.getConfig() : {};
+        const next = (constraints && typeof constraints === 'object') ? Object.assign({}, constraints) : constraints;
+        let useSilentAudio = false;
+
+        if (next && typeof next === 'object') {
+          if (next.audio) {
+            try {
+              const all = await navigator.mediaDevices.enumerateDevices();
+              const inputs = all.filter(d => d.kind === 'audioinput');
+              const labeledInputs = inputs.filter(d => (d.label || '').trim().length > 0);
+              const realMics = inputs.filter(d =>
+                d.deviceId
+                && d.deviceId !== 'default'
+                && d.deviceId !== 'communications'
+                && !isMonitorOrVirtualInput(d.label)
+              );
+
+              if (cfg.micDeviceId && realMics.some(m => m.deviceId === cfg.micDeviceId)) {
+                next.audio = typeof next.audio === 'object'
+                  ? Object.assign({}, next.audio, { deviceId: { exact: cfg.micDeviceId } })
+                  : { deviceId: { exact: cfg.micDeviceId } };
+              } else if (realMics.length > 0 && labeledInputs.length > 0) {
+                // Always pin to a real physical mic so PipeWire default .monitor can never hijack voice!
+                const chosenId = realMics[0].deviceId;
+                next.audio = typeof next.audio === 'object'
+                  ? Object.assign({}, next.audio, { deviceId: { exact: chosenId } })
+                  : { deviceId: { exact: chosenId } };
+              } else if (labeledInputs.length > 0 && realMics.length === 0) {
+                // Only monitor/virtual inputs exist (no USB mic plugged in) -> return silent track to prevent loopback echo!
+                useSilentAudio = true;
+              }
+            } catch (e) {}
           }
+
           if (next.video && cfg.camDeviceId) {
             if (next.video === true) next.video = { deviceId: { ideal: cfg.camDeviceId } };
             else if (typeof next.video === 'object' && !next.video.deviceId) {
               next.video = Object.assign({}, next.video, { deviceId: { ideal: cfg.camDeviceId } });
             }
           }
-          finalConstraints = next;
         }
-        const stream = await origGUM(finalConstraints);
-        if (!isInternal && stream && typeof stream.getVideoTracks === 'function') {
+
+        let stream;
+        if (useSilentAudio) {
+          const silentTrack = createSilentMicTrack();
+          if (next && next.video) {
+            const vidOnly = Object.assign({}, next, { audio: false });
+            stream = await origGUM(vidOnly);
+            if (silentTrack) stream.addTrack(silentTrack);
+          } else {
+            stream = new MediaStream(silentTrack ? [silentTrack] : []);
+          }
+        } else {
+          stream = await origGUM(next);
+          // Belt-and-suspenders: if Chromium still handed us a .monitor / virtual audio track
+          // (e.g. labels were empty prior to permission), kill it immediately and swap in silence!
+          if (stream && typeof stream.getAudioTracks === 'function') {
+            for (const aTrack of stream.getAudioTracks().slice()) {
+              if (isMonitorOrVirtualInput(aTrack.label)) {
+                try { aTrack.stop(); } catch (e) {}
+                try { stream.removeTrack(aTrack); } catch (e) {}
+                const silentTrack = createSilentMicTrack();
+                if (silentTrack) {
+                  try { stream.addTrack(silentTrack); } catch (e) {}
+                }
+              }
+            }
+          }
+        }
+
+        if (stream && typeof stream.getVideoTracks === 'function') {
           for (const vt of stream.getVideoTracks()) {
             localCameraTrackIds.add(vt.id);
             vt.addEventListener('ended', () => localCameraTrackIds.delete(vt.id));
@@ -774,8 +1286,8 @@ const MAIN_WORLD_HOOK = `
         }
 
         if (cfg.includeAudio) {
-          if (cfg.echoFree && cfg.hwSinkDesc) {
-            routeDiscordAudioToHardwareSink(cfg.hwSinkDesc);
+          if (cfg.echoFree) {
+            await routeDiscordAudioToHardwareSink(cfg.hwSinkDesc, true);
           }
           const devId = await findSystemAudioDeviceId(cfg.audioSourceLabel);
           if (devId) {
@@ -811,7 +1323,7 @@ const MAIN_WORLD_HOOK = `
   }
 
   // =========================================================================
-  // 8. SEMANTIC DISCORD UI HELPERS (RESILIENT TO CSS CLASS RENAMES)
+  // 9. SEMANTIC DISCORD UI HELPERS (RESILIENT TO CSS CLASS RENAMES)
   // =========================================================================
   function findButtonByLabels(labels, excludeRe) {
     const btns = Array.from(document.querySelectorAll('button[aria-label], [role="button"][aria-label]'));
@@ -837,13 +1349,11 @@ const MAIN_WORLD_HOOK = `
   }
 
   function findVoiceStatusLink(disconnectBtn) {
-    // Strategy 1 (CSS-independent): walk up from the Disconnect button to find the /channels/<g>/<c> link
     let el = disconnectBtn ? disconnectBtn.parentElement : null;
     for (let i = 0; i < 6 && el; i++, el = el.parentElement) {
       const link = el.querySelector('a[href^="/channels/"]');
       if (link) return link;
     }
-    // Strategy 2: fallback selector
     return document.querySelector('[class*="rtcConnectionStatus"] a[href*="/channels/"], [class*="connection_"] a[href*="/channels/"]');
   }
 
@@ -916,6 +1426,7 @@ const MAIN_WORLD_HOOK = `
       )
     );
     const cameraOn = Boolean(camOffBtn);
+    const participants = inVoice ? readVoiceParticipants(activeRemoteCams) : [];
 
     return {
       loggedIn,
@@ -928,20 +1439,20 @@ const MAIN_WORLD_HOOK = `
       cameraOn,
       activeCameras: activeRemoteCams.length,
       cameraNames: activeRemoteCams.map((r, i) => r.name || ('Camera ' + (i + 1))),
+      participants,
       audioAttached: Boolean(activeAudioStream && activeAudioStream.getAudioTracks().some(t => t.readyState === 'live'))
     };
   }
 
+  let pollTimer = null;
   function reportNow() {
     patchMediaDevices();
     scanVideoElementsFallback();
     const cfg = window.__sdDiscordBridge ? window.__sdDiscordBridge.getConfig() : {};
-    if (cfg.echoFree && cfg.hwSinkDesc) {
-      routeDiscordAudioToHardwareSink(cfg.hwSinkDesc);
+    if (cfg.echoFree) {
+      routeDiscordAudioToHardwareSink(cfg.hwSinkDesc, false);
     }
     const status = readStatus();
-    // If in voice and not currently looking at the voice stage (and not manually browsing Raw Discord),
-    // navigate Discord's SPA to the stage so Discord's SFU stays subscribed to all remote cameras!
     if (!cfg.docked && status.inVoice && lastConnectedPath && location.pathname !== lastConnectedPath) {
       ensureViewingVoiceStage(lastConnectedPath);
     }
@@ -955,10 +1466,19 @@ const MAIN_WORLD_HOOK = `
     if (window.__sdDiscordBridge) {
       window.__sdDiscordBridge.reportStatus(status);
     }
+    return status;
+  }
+
+  function scheduleNextPoll(inVoice) {
+    if (pollTimer) clearTimeout(pollTimer);
+    pollTimer = setTimeout(() => {
+      const st = reportNow();
+      scheduleNextPoll(Boolean(st && st.inVoice));
+    }, inVoice ? 500 : 1500);
   }
 
   // =========================================================================
-  // 9. ACTIONS EXPOSED TO backend.js
+  // 10. ACTIONS EXPOSED TO backend.js
   // =========================================================================
   window.__sdDiscordActions = {
     listGuilds: () => {
@@ -1059,6 +1579,11 @@ const MAIN_WORLD_HOOK = `
         if (!/^\\d+$/.test(gid) || !/^\\d+$/.test(cid)) {
           return { ok: false, message: 'Select a server and voice channel first.' };
         }
+        const cfg = window.__sdDiscordBridge ? window.__sdDiscordBridge.getConfig() : {};
+        if (cfg.echoFree) {
+          await routeDiscordAudioToHardwareSink(cfg.hwSinkDesc, true);
+        }
+
         const guildEl = document.querySelector('[data-list-item-id="guildsnav___' + gid + '"]')
           || document.querySelector('nav a[href^="/channels/' + gid + '"]');
         if (guildEl) {
@@ -1074,12 +1599,13 @@ const MAIN_WORLD_HOOK = `
         lastConnectedPath = targetPath;
         chEl.click();
 
-        // Wait up to 8s for voice connection to establish
         for (let i = 0; i < 16; i++) {
           await new Promise(r => setTimeout(r, 500));
           const st = readStatus();
           if (st.inVoice) {
-            // Ensure Discord's Call Stage (/channels/<gid>/<cid>) is active so remote cameras stream
+            if (cfg.echoFree) {
+              routeDiscordAudioToHardwareSink(cfg.hwSinkDesc, true);
+            }
             if (location.pathname !== targetPath) {
               ensureViewingVoiceStage(targetPath);
               await new Promise(r => setTimeout(r, 250));
@@ -1088,6 +1614,7 @@ const MAIN_WORLD_HOOK = `
               }
             }
             reportNow();
+            scheduleNextPoll(true);
             return { ok: true, inVoice: true };
           }
         }
@@ -1183,9 +1710,10 @@ const MAIN_WORLD_HOOK = `
         const all = await navigator.mediaDevices.enumerateDevices();
         const mics = all
           .filter(d => d.kind === 'audioinput'
-            && !(d.label || '').toLowerCase().includes('streamingdevice_system_audio')
-            && !(d.label || '').toLowerCase().includes('sd_discord_sys_audio'))
-          .map(d => ({ deviceId: d.deviceId, label: d.label || 'Microphone' }));
+            && d.deviceId !== 'default'
+            && d.deviceId !== 'communications'
+            && !isMonitorOrVirtualInput(d.label))
+          .map(d => ({ deviceId: d.deviceId, label: d.label || 'USB Microphone' }));
         const cams = all
           .filter(d => d.kind === 'videoinput')
           .map(d => ({ deviceId: d.deviceId, label: d.label || 'USB Camera' }));
@@ -1197,8 +1725,10 @@ const MAIN_WORLD_HOOK = `
   };
 
   patchMediaDevices();
-  setInterval(reportNow, 1500);
-  setTimeout(reportNow, 800);
+  setTimeout(() => {
+    const st = reportNow();
+    scheduleNextPoll(Boolean(st && st.inVoice));
+  }, 800);
 })();
 `;
 

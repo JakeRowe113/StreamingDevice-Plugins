@@ -1,21 +1,20 @@
 /**
- * discord-stream/audio-bridge.js
- * PipeWire/PulseAudio system audio bridge for Discord Go Live.
+ * discord-stream/audio-bridge.js (v3.3.0)
+ * PipeWire/PulseAudio echo-free system audio bridge for Discord Go Live.
  *
  * Echo-Free Mode (default):
- *   1. Creates a virtual capture sink (`sd_discord_app_sink`) looped directly to
- *      the real TV/hardware sink (`hwSink`) so you hear all apps normally.
- *   2. Exposes `sd_discord_app_sink.monitor` as `StreamingDevice_System_Audio`
- *      for Discord Go Live.
- *   3. Sets `sd_discord_app_sink` as the active default sink while streaming,
- *      while Discord's own voice playback is routed straight to `hwSink` via
- *      HTMLMediaElement.setSinkId() — so you hear everyone in the call on your
- *      TV speakers with ZERO echo back into the stream.
- *   4. On stop/disconnect/crash recovery, immediately restores `hwSink` as default
+ *   1. Identifies the real hardware/TV sink (`hwSink`) and exposes `getHardwareSinkInfo()`
+ *      so Discord can pin its own voice playback directly to `hwSink` BEFORE streaming starts.
+ *   2. Creates a virtual capture sink (`sd_discord_app_sink`) looped directly to `hwSink`
+ *      so you hear all apps (YouTube, Netflix, Plex, etc.) normally on TV speakers.
+ *   3. Waits for PipeWire to register `${APP_SINK_NAME}.monitor` and exposes it as
+ *      `StreamingDevice_System_Audio` for Discord Go Live (never accidentally falling
+ *      back to `${hwSink}.monitor` due to a race condition!).
+ *   4. Sets `sd_discord_app_sink` as the active default sink while streaming, while
+ *      preserving any real physical microphone as default source (never selecting our
+ *      virtual monitor source as default mic).
+ *   5. On stop/disconnect/crash recovery, immediately restores `hwSink` as default
  *      and unloads all temporary modules.
- *
- * Simple Mode (`echoFree: false`):
- *   Directly exposes `${hwSink}.monitor` as `StreamingDevice_System_Audio`.
  */
 const { execFile } = require('child_process');
 
@@ -36,11 +35,16 @@ function runPactl(args, timeout = 3500) {
   });
 }
 
+function wait(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
+
 class SystemAudioBridge {
   constructor() {
     this.moduleIds = [];
     this.hwSink = '';
     this.hwSinkDesc = '';
+    this.origDefaultSource = '';
     this.echoFreeActive = false;
   }
 
@@ -73,8 +77,35 @@ class SystemAudioBridge {
     return { name: candidate, desc };
   }
 
+  async getHardwareSinkInfo() {
+    if (process.platform !== 'linux') return { name: '', desc: '' };
+    const hw = await this._findHardwareSink();
+    if (hw.name) {
+      this.hwSink = hw.name;
+      this.hwSinkDesc = hw.desc;
+    }
+    return hw;
+  }
+
+  async _snapshotPhysicalDefaultSource() {
+    const srcRes = await runPactl(['get-default-source']);
+    const cur = srcRes.ok ? srcRes.stdout.split('\n')[0].trim() : '';
+    if (cur && !cur.endsWith('.monitor') && cur !== SOURCE_NAME && !cur.includes(APP_SINK_NAME)) {
+      this.origDefaultSource = cur;
+    }
+  }
+
+  async _restoreDefaultSourceIfHijacked() {
+    const srcRes = await runPactl(['get-default-source']);
+    const cur = srcRes.ok ? srcRes.stdout.split('\n')[0].trim() : '';
+    if (cur === SOURCE_NAME || cur.includes(APP_SINK_NAME)) {
+      if (this.origDefaultSource) {
+        await runPactl(['set-default-source', this.origDefaultSource]);
+      }
+    }
+  }
+
   async _cleanupStaleModules() {
-    // Restore real hardware sink before unloading virtual sink
     const hw = this.hwSink || (await this._findHardwareSink()).name;
     if (hw && hw !== APP_SINK_NAME) {
       await runPactl(['set-default-sink', hw]);
@@ -101,15 +132,26 @@ class SystemAudioBridge {
     this.echoFreeActive = false;
   }
 
+  async _waitForMonitorSource(monitorName, attempts = 8) {
+    for (let i = 0; i < attempts; i++) {
+      const res = await runPactl(['list', 'short', 'sources']);
+      if (res.ok && res.stdout && res.stdout.includes(monitorName)) return true;
+      await wait(80);
+    }
+    return false;
+  }
+
   async ensureReady({ echoFree = true } = {}) {
     if (process.platform !== 'linux') {
-      return { ok: false, reason: 'PipeWire bridge is Linux-only', sourceLabel: '', hwSinkDesc: '' };
+      return { ok: false, reason: 'PipeWire bridge is Linux-only', sourceLabel: '', hwSinkName: '', hwSinkDesc: '' };
     }
 
     const hw = await this._findHardwareSink();
     if (!hw.name) {
-      return { ok: false, reason: 'No hardware audio sink found', sourceLabel: '', hwSinkDesc: '' };
+      return { ok: false, reason: 'No hardware audio sink found', sourceLabel: '', hwSinkName: '', hwSinkDesc: '' };
     }
+
+    await this._snapshotPhysicalDefaultSource();
 
     // Already active with matching mode & hardware sink
     if (this.moduleIds.length > 0 && this.hwSink === hw.name && this.echoFreeActive === Boolean(echoFree)) {
@@ -118,6 +160,7 @@ class SystemAudioBridge {
         return {
           ok: true,
           sink: hw.name,
+          hwSinkName: hw.name,
           hwSinkDesc: this.hwSinkDesc || hw.desc,
           sourceName: SOURCE_NAME,
           sourceLabel: SOURCE_DESC,
@@ -140,6 +183,9 @@ class SystemAudioBridge {
       if (nullRes.ok && /^\d+$/.test(nullRes.stdout)) {
         this.moduleIds.push(nullRes.stdout);
 
+        // Wait until PipeWire actually registers `${APP_SINK_NAME}.monitor` before attaching loopback/remap
+        await this._waitForMonitorSource(`${APP_SINK_NAME}.monitor`, 10);
+
         const loopRes = await runPactl([
           'load-module',
           'module-loopback',
@@ -151,20 +197,33 @@ class SystemAudioBridge {
           this.moduleIds.push(loopRes.stdout);
         }
 
-        const remapRes = await runPactl([
+        let remapRes = await runPactl([
           'load-module',
           'module-remap-source',
           `master=${APP_SINK_NAME}.monitor`,
           `source_name=${SOURCE_NAME}`,
           `source_properties=device.description=${SOURCE_DESC}`
         ]);
+        if (!remapRes.ok || !/^\d+$/.test(remapRes.stdout)) {
+          await wait(200);
+          remapRes = await runPactl([
+            'load-module',
+            'module-remap-source',
+            `master=${APP_SINK_NAME}.monitor`,
+            `source_name=${SOURCE_NAME}`,
+            `source_properties=device.description=${SOURCE_DESC}`
+          ]);
+        }
+
         if (remapRes.ok && /^\d+$/.test(remapRes.stdout)) {
           this.moduleIds.push(remapRes.stdout);
           await runPactl(['set-default-sink', APP_SINK_NAME]);
+          await this._restoreDefaultSourceIfHijacked();
           this.echoFreeActive = true;
           return {
             ok: true,
             sink: hw.name,
+            hwSinkName: hw.name,
             hwSinkDesc: hw.desc,
             sourceName: SOURCE_NAME,
             sourceLabel: SOURCE_DESC,
@@ -189,15 +248,18 @@ class SystemAudioBridge {
         ok: false,
         reason: loadRes.stderr || 'Failed to load PipeWire module-remap-source',
         sourceLabel: '',
+        hwSinkName: hw.name,
         hwSinkDesc: hw.desc
       };
     }
 
     this.moduleIds.push(loadRes.stdout);
+    await this._restoreDefaultSourceIfHijacked();
     this.echoFreeActive = false;
     return {
       ok: true,
       sink: hw.name,
+      hwSinkName: hw.name,
       hwSinkDesc: hw.desc,
       sourceName: SOURCE_NAME,
       sourceLabel: SOURCE_DESC,
@@ -215,6 +277,7 @@ class SystemAudioBridge {
     }
     this.moduleIds = [];
     await this._cleanupStaleModules();
+    await this._restoreDefaultSourceIfHijacked();
   }
 }
 

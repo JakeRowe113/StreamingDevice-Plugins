@@ -267,8 +267,12 @@
         } else {
           parts.push('Connected to Voice');
         }
+        const pCount = Array.isArray(st.participants) ? st.participants.length : 0;
+        if (pCount > 0) {
+          parts.push(`${pCount} other${pCount === 1 ? '' : 's'} in call`);
+        }
         if (st.activeCameras > 0) {
-          parts.push(`${st.activeCameras} remote camera${st.activeCameras === 1 ? '' : 's'}`);
+          parts.push(`${st.activeCameras} camera${st.activeCameras === 1 ? '' : 's'}`);
         }
         sub.textContent = parts.join(' • ');
       }
@@ -278,7 +282,12 @@
       }
       const popupBtn = document.getElementById('btn-live-popup');
       if (popupBtn) {
-        popupBtn.textContent = st.flyoutExpanded ? 'Minimize Popup' : (st.activeCameras > 0 ? `Show Cameras (${st.activeCameras})` : 'Open Camera Popup');
+        const pCount = Array.isArray(st.participants) ? st.participants.length : 0;
+        popupBtn.textContent = st.flyoutExpanded
+          ? 'Minimize Popup'
+          : (st.activeCameras > 0
+            ? `Show Cameras (${st.activeCameras})`
+            : (pCount > 0 ? `Show Call (${pCount})` : 'Open Call Popup'));
         popupBtn.classList.toggle('active-blue', Boolean(st.flyoutExpanded));
       }
       const muteBtn = document.getElementById('btn-live-mute');

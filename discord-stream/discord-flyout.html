@@ -8,8 +8,9 @@
             --bg: #0c0d14;
             --header-bg: #11131e;
             --tile-bg: #07080d;
+            --strip-bg: #10121d;
             --border: rgba(255, 255, 255, 0.14);
-            --border-live: rgba(239, 68, 68, 0.45);
+            --border-live: rgba(239, 68, 68, 0.48);
             --border-vc: rgba(88, 101, 242, 0.48);
             --text: #f4f4f5;
             --soft: #a1a1aa;
@@ -51,7 +52,7 @@
         body.dragging, body.dragging * { cursor: grabbing !important; }
 
         /* =====================================================================
-           COMPACT PILL MODE (Minimized or waiting for first camera)
+           COMPACT PILL MODE (Minimized or voice-only default)
            ===================================================================== */
         .pill-view {
             width: 100%;
@@ -59,8 +60,8 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 8px;
-            padding: 0 8px 0 10px;
+            gap: 6px;
+            padding: 0 7px 0 9px;
             background: linear-gradient(135deg, #131524 0%, #0d0e17 100%);
             cursor: grab;
         }
@@ -70,7 +71,7 @@
         .pill-left {
             display: flex;
             align-items: center;
-            gap: 7px;
+            gap: 6px;
             min-width: 0;
             flex: 1;
             height: 100%;
@@ -79,7 +80,7 @@
         .grip {
             display: inline-flex;
             align-items: center;
-            color: rgba(255, 255, 255, 0.32);
+            color: rgba(255, 255, 255, 0.3);
             flex-shrink: 0;
         }
 
@@ -104,39 +105,84 @@
         }
 
         .ch-title {
-            font-size: 0.8rem;
+            font-size: 0.78rem;
             font-weight: 650;
             letter-spacing: -0.01em;
             color: var(--text);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+            min-width: 0;
+        }
+
+        /* Overlapping mini avatars inside Compact Pill */
+        .pill-avatars {
+            display: none;
+            align-items: center;
+            flex-shrink: 0;
+            margin-left: 2px;
+        }
+        .pill-avatars.visible { display: inline-flex; }
+
+        .mini-av {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            background: #23263a;
+            border: 2px solid #0e1019;
+            margin-left: -6px;
+            overflow: hidden;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.58rem;
+            font-weight: 750;
+            color: #e4e4e7;
+            position: relative;
+            transition: box-shadow 0.14s ease, border-color 0.14s ease;
+        }
+        .mini-av:first-child { margin-left: 0; }
+        .mini-av img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .mini-av.speaking {
+            border-color: var(--green);
+            box-shadow: 0 0 0 1px var(--green), 0 0 8px rgba(74, 222, 128, 0.85);
+            z-index: 2;
         }
 
         .cam-badge {
             display: none;
             align-items: center;
-            gap: 4px;
-            padding: 2px 7px;
+            gap: 3px;
+            padding: 2px 6px;
             border-radius: 999px;
-            font-size: 0.68rem;
+            font-size: 0.66rem;
             font-weight: 700;
             background: rgba(88, 101, 242, 0.28);
             border: 1px solid rgba(129, 140, 248, 0.45);
             color: #c7d2fe;
             flex-shrink: 0;
         }
-        .cam-badge.has-cams { display: inline-flex; }
+        .cam-badge.visible { display: inline-flex; }
+        .cam-badge.voice-only {
+            background: rgba(74, 222, 128, 0.14);
+            border-color: rgba(74, 222, 128, 0.36);
+            color: #bbf7d0;
+        }
 
         .pill-actions {
             display: flex;
             align-items: center;
-            gap: 4px;
+            gap: 3px;
             flex-shrink: 0;
         }
 
         /* =====================================================================
-           EXPANDED CAMERA POPUP MODE
+           EXPANDED POPUP MODE
            ===================================================================== */
         .popup-view {
             width: 100%;
@@ -243,44 +289,57 @@
         }
 
         /* =====================================================================
-           CAMERA STAGE & RESPONSIVE GRID
+           MAIN STAGE (CAMERAS + VOICE PARTICIPANTS)
            ===================================================================== */
         .stage {
             position: relative;
             flex: 1;
             min-height: 0;
+            display: flex;
+            flex-direction: column;
             background: var(--tile-bg);
             cursor: grab;
             overflow: hidden;
         }
 
+        /* 6-Column Smart Multi-Camera Grid (ZERO dead black spaces for 1..6+ cams!) */
         .cam-grid {
+            flex: 1;
+            min-height: 0;
             width: 100%;
-            height: 100%;
             display: grid;
             gap: 2px;
             background: #05060a;
-            grid-template-columns: 1fr;
+            grid-template-columns: repeat(6, 1fr);
             grid-auto-rows: 1fr;
         }
 
-        .cam-grid[data-count="2"] {
-            grid-template-columns: 1fr 1fr;
-            grid-template-rows: 1fr;
-        }
-        .cam-grid[data-count="3"],
-        .cam-grid[data-count="4"] {
-            grid-template-columns: 1fr 1fr;
-            grid-template-rows: 1fr 1fr;
-        }
-        .cam-grid[data-count="5"],
-        .cam-grid[data-count="6"] {
-            grid-template-columns: 1fr 1fr 1fr;
-            grid-template-rows: 1fr 1fr;
-        }
+        .cam-grid.hidden { display: none; }
+
+        .cam-grid[data-count="1"] .cam-tile { grid-column: span 6; }
+
+        .cam-grid[data-count="2"] { grid-template-rows: 1fr; }
+        .cam-grid[data-count="2"] .cam-tile { grid-column: span 3; }
+
+        .cam-grid[data-count="3"] { grid-template-rows: 1fr 1fr; }
+        .cam-grid[data-count="3"] .cam-tile { grid-column: span 3; }
+        .cam-grid[data-count="3"] .cam-tile:nth-child(3) { grid-column: span 6; }
+
+        .cam-grid[data-count="4"] { grid-template-rows: 1fr 1fr; }
+        .cam-grid[data-count="4"] .cam-tile { grid-column: span 3; }
+
+        .cam-grid[data-count="5"] { grid-template-rows: 1fr 1fr; }
+        .cam-grid[data-count="5"] .cam-tile { grid-column: span 2; }
+        .cam-grid[data-count="5"] .cam-tile:nth-child(4),
+        .cam-grid[data-count="5"] .cam-tile:nth-child(5) { grid-column: span 3; }
+
+        .cam-grid[data-count="6"] { grid-template-rows: 1fr 1fr; }
+        .cam-grid[data-count="6"] .cam-tile { grid-column: span 2; }
+
         .cam-grid[data-count="many"] {
             grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
         }
+        .cam-grid[data-count="many"] .cam-tile { grid-column: auto; }
 
         .cam-tile {
             position: relative;
@@ -290,6 +349,15 @@
             min-height: 0;
             background: #090a11;
             overflow: hidden;
+        }
+
+        .cam-tile.speaking::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            box-shadow: inset 0 0 0 2px rgba(74, 222, 128, 0.9);
+            pointer-events: none;
+            z-index: 4;
         }
 
         .cam-tile video {
@@ -303,13 +371,8 @@
             pointer-events: none;
         }
 
-        .cam-tile.ready video {
-            opacity: 1;
-        }
-
-        .cam-tile.fit-contain video {
-            object-fit: contain;
-        }
+        .cam-tile.ready video { opacity: 1; }
+        .cam-tile.fit-contain video { object-fit: contain; }
 
         .cam-loading {
             position: absolute;
@@ -320,9 +383,7 @@
             pointer-events: none;
             transition: opacity 0.2s ease;
         }
-        .cam-tile.ready .cam-loading {
-            opacity: 0;
-        }
+        .cam-tile.ready .cam-loading { opacity: 0; }
 
         .mini-spinner {
             width: 22px;
@@ -341,7 +402,7 @@
             max-width: calc(100% - 14px);
             padding: 2px 7px;
             border-radius: 5px;
-            background: rgba(8, 9, 14, 0.68);
+            background: rgba(8, 9, 14, 0.72);
             border: 1px solid rgba(255, 255, 255, 0.1);
             color: #f4f4f5;
             font-size: 0.68rem;
@@ -350,14 +411,186 @@
             overflow: hidden;
             text-overflow: ellipsis;
             pointer-events: none;
-            transition: opacity 0.18s ease, transform 0.18s ease;
+            z-index: 3;
+            transition: opacity 0.18s ease;
         }
 
-        .stage:hover .tile-name {
-            opacity: 0.35;
+        .stage:hover .tile-name { opacity: 0.4; }
+
+        /* =====================================================================
+           VOICE-ONLY PARTICIPANT STRIP (Shown below cameras in mixed calls)
+           ===================================================================== */
+        .voice-strip {
+            display: none;
+            flex-shrink: 0;
+            height: 32px;
+            padding: 0 8px;
+            background: var(--strip-bg);
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            align-items: center;
+            gap: 6px;
+            overflow-x: auto;
+            overflow-y: hidden;
+            scrollbar-width: none;
+        }
+        .voice-strip::-webkit-scrollbar { display: none; }
+        .voice-strip.visible { display: flex; }
+
+        .voice-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 2px 8px 2px 3px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            font-size: 0.68rem;
+            font-weight: 600;
+            color: #e4e4e7;
+            flex-shrink: 0;
+            max-width: 132px;
+            transition: border-color 0.14s ease, background 0.14s ease;
         }
 
-        /* Empty / Waiting State */
+        .voice-chip.speaking {
+            background: rgba(74, 222, 128, 0.16);
+            border-color: rgba(74, 222, 128, 0.65);
+            color: #ffffff;
+        }
+
+        .chip-av {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #24273c;
+            overflow: hidden;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.56rem;
+            font-weight: 750;
+            color: #f4f4f5;
+            flex-shrink: 0;
+        }
+        .chip-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .voice-chip.speaking .chip-av {
+            box-shadow: 0 0 0 1.5px var(--green);
+        }
+
+        .chip-name {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .muted-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--red);
+            flex-shrink: 0;
+        }
+
+        /* =====================================================================
+           VOICE-ONLY CARDS GRID (Shown when expanded with 0 cameras, 1+ in VC)
+           ===================================================================== */
+        .voice-grid {
+            display: none;
+            flex: 1;
+            min-height: 0;
+            width: 100%;
+            padding: 12px;
+            gap: 8px;
+            grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+            align-content: center;
+            justify-items: stretch;
+            background: radial-gradient(circle at 50% 35%, rgba(88, 101, 242, 0.12), transparent 72%);
+            overflow-y: auto;
+        }
+        .voice-grid.visible { display: grid; }
+
+        .voice-card {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            padding: 14px 10px;
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            min-width: 0;
+            transition: border-color 0.16s ease, background 0.16s ease;
+        }
+
+        .voice-card.speaking {
+            background: rgba(74, 222, 128, 0.09);
+            border-color: rgba(74, 222, 128, 0.62);
+        }
+
+        .vc-av-wrap {
+            position: relative;
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            padding: 2px;
+            border: 2px solid rgba(255, 255, 255, 0.12);
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .voice-card.speaking .vc-av-wrap {
+            border-color: var(--green);
+            box-shadow: 0 0 14px rgba(74, 222, 128, 0.55);
+        }
+
+        .vc-av {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            overflow: hidden;
+            background: #23263a;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.95rem;
+            font-weight: 750;
+            color: #f4f4f5;
+        }
+        .vc-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+        .vc-muted-badge {
+            position: absolute;
+            right: -2px;
+            bottom: -2px;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #161822;
+            border: 1px solid rgba(239, 68, 68, 0.65);
+            color: #fca5a5;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .vc-muted-badge svg { width: 10px; height: 10px; stroke: currentColor; fill: none; stroke-width: 2.2; }
+
+        .vc-name {
+            font-size: 0.78rem;
+            font-weight: 650;
+            color: #f4f4f5;
+            max-width: 100%;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .vc-sub {
+            font-size: 0.64rem;
+            font-weight: 600;
+            color: var(--muted);
+        }
+        .voice-card.speaking .vc-sub { color: #86efac; }
+
+        /* Empty / Alone in VC State */
         .empty-stage {
             position: absolute;
             inset: 0;
@@ -392,12 +625,12 @@
         .empty-sub {
             font-size: 0.72rem;
             color: var(--muted);
-            max-width: 240px;
+            max-width: 250px;
             line-height: 1.35;
         }
 
         /* =====================================================================
-           HOVER-REVEAL BOTTOM CONTROLS DOCK (100% hidden when not hovered!)
+           HOVER-REVEAL BOTTOM CONTROLS DOCK
            ===================================================================== */
         .hover-dock {
             position: absolute;
@@ -409,13 +642,17 @@
             gap: 5px;
             padding: 5px 7px;
             border-radius: 999px;
-            background: rgba(12, 13, 20, 0.92);
+            background: rgba(12, 13, 20, 0.94);
             border: 1px solid rgba(255, 255, 255, 0.16);
             box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
             opacity: 0;
             pointer-events: none;
-            transition: opacity 0.16s ease, transform 0.16s ease;
+            transition: opacity 0.16s ease, transform 0.16s ease, bottom 0.16s ease;
             z-index: 20;
+        }
+
+        .stage.has-voice-strip .hover-dock {
+            bottom: 40px;
         }
 
         .frame:hover .hover-dock,
@@ -477,7 +714,7 @@
         <!-- ===============================================================
              COMPACT PILL MODE
              =============================================================== -->
-        <div class="pill-view" id="pill-drag-zone" title="Drag to move • Click to show cameras">
+        <div class="pill-view" id="pill-drag-zone" title="Drag to move • Click to expand">
             <div class="pill-left">
                 <span class="grip" aria-hidden="true">
                     <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor">
@@ -488,13 +725,14 @@
                 </span>
                 <span class="status-dot" id="pill-dot"></span>
                 <span class="ch-title" id="pill-label">Discord VC</span>
+                <div class="pill-avatars" id="pill-avatars"></div>
                 <span class="cam-badge" id="pill-cam-badge">0</span>
             </div>
             <div class="pill-actions" data-no-drag="1">
                 <button class="hdr-btn" id="pill-btn-mute" title="Mute / Unmute Mic" onclick="act('discord-stream-toggle-mute')">
                     <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line></svg>
                 </button>
-                <button class="hdr-btn" title="Show Cameras" onclick="toggleExpand(true)">
+                <button class="hdr-btn" title="Expand Call Popup" onclick="toggleExpand(true)">
                     <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </button>
                 <button class="hdr-btn danger" title="Leave Voice Channel" onclick="act('discord-stream-disconnect')">
@@ -504,7 +742,7 @@
         </div>
 
         <!-- ===============================================================
-             EXPANDED CAMERA POPUP MODE
+             EXPANDED CALL & CAMERAS POPUP MODE
              =============================================================== -->
         <div class="popup-view">
             <div class="popup-header" id="header-drag-zone" title="Drag anywhere to move">
@@ -533,17 +771,27 @@
             </div>
 
             <div class="stage" id="stage-drag-zone" title="Drag to move • Double-click video to toggle fit">
+                <!-- Live Remote Cameras Grid -->
                 <div class="cam-grid" id="cam-grid" data-count="1"></div>
 
+                <!-- Voice-Only Participant Cards (when 0 cameras, 1+ people in VC) -->
+                <div class="voice-grid" id="voice-grid"></div>
+
+                <!-- Compact Voice-Only Strip (when 1+ cameras AND other voice-only users) -->
+                <div class="voice-strip" id="voice-strip"></div>
+
+                <!-- Empty / Alone State -->
                 <div class="empty-stage" id="empty-stage">
                     <div class="empty-icon">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                            <polygon points="23 7 16 12 23 17 23 7"></polygon>
-                            <rect x="1" y="5" width="15" height="14" rx="2"></rect>
+                            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                            <circle cx="9" cy="7" r="4"></circle>
+                            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
                         </svg>
                     </div>
-                    <div class="empty-title" id="empty-title">Waiting for cameras...</div>
-                    <div class="empty-sub">When someone in the call turns on their camera, it appears right here automatically.</div>
+                    <div class="empty-title" id="empty-title">Waiting for others...</div>
+                    <div class="empty-sub" id="empty-sub">Cameras and voice participants in this channel appear here automatically.</div>
                 </div>
 
                 <!-- Hover-reveal controls dock -->
@@ -575,47 +823,212 @@
         let lastInVoice = false;
 
         // =====================================================================
-        // 1. LOCAL WEBRTC CAMERA RECEIVER (receives remote tracks from discordWin)
+        // 0. HELPERS
+        // =====================================================================
+        function esc(s) {
+            return String(s || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function getInitials(name) {
+            const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
+            if (parts.length === 0) return '?';
+            if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+            return (parts[0][0] + parts[1][0]).toUpperCase();
+        }
+
+        const AV_COLORS = ['#5865F2', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#ef4444'];
+        function colorForName(name) {
+            let h = 0;
+            const s = String(name || '');
+            for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+            return AV_COLORS[Math.abs(h) % AV_COLORS.length];
+        }
+
+        function avatarInnerHtml(p) {
+            if (p && p.avatar) {
+                return `<img src="${esc(p.avatar)}" alt="" onerror="this.remove()">`;
+            }
+            return esc(getInitials(p && p.name));
+        }
+
+        // =====================================================================
+        // 1. LOCAL WEBRTC MULTI-CAMERA RECEIVER
         // =====================================================================
         let sessionId = '';
         let receiverPC = null;
         let pendingRemoteIce = [];
-        let activeMeta = {}; // streamId -> { streamId, trackId, name }
-        const tiles = new Map(); // streamId -> { el, video, nameEl, stream, track }
+        let activeMeta = {}; // streamId -> { streamId, mid, trackId, name }
+        const tiles = new Map(); // streamId -> { el, video, nameEl, stream, track, name }
         let lastHandshakeAt = 0;
+        let lastOfferAt = 0;
 
+        function setHtmlIfChanged(el, html) {
+            if (!el) return;
+            if (el.dataset.lastHtml !== html) {
+                el.dataset.lastHtml = html;
+                el.innerHTML = html;
+            }
+        }
+
+        const stageEl = document.getElementById('stage-drag-zone');
         const camGrid = document.getElementById('cam-grid');
+        const voiceGrid = document.getElementById('voice-grid');
+        const voiceStrip = document.getElementById('voice-strip');
         const emptyStage = document.getElementById('empty-stage');
         const emptyTitle = document.getElementById('empty-title');
+        const emptySub = document.getElementById('empty-sub');
 
         function sendRelayToDiscord(msg) {
             try { ipcRenderer.send('discord-cam-relay-to-discord', msg); } catch (e) {}
         }
 
-        function updateGridLayout() {
-            const count = tiles.size;
-            if (count <= 1) camGrid.setAttribute('data-count', '1');
-            else if (count <= 6) camGrid.setAttribute('data-count', String(count));
-            else camGrid.setAttribute('data-count', 'many');
+        function getParticipantsList() {
+            return (appState && Array.isArray(appState.participants)) ? appState.participants : [];
+        }
 
-            emptyStage.classList.toggle('hidden', count > 0);
-            if (count === 0 && appState && appState.activeCameras > 0) {
-                emptyTitle.textContent = 'Connecting camera feed...';
-            } else {
-                emptyTitle.textContent = 'Waiting for cameras...';
+        function renderStageAndBadges() {
+            const camCount = tiles.size;
+            const participants = getParticipantsList();
+
+            // Build lookup of currently rendered camera names to avoid duplicating them in voice-only strip
+            const camNameSet = new Set();
+            for (const rec of tiles.values()) {
+                if (rec.name) camNameSet.add(rec.name.toLowerCase());
             }
 
-            // Update camera badges cleanly
-            const shownCount = Math.max(count, (appState && appState.activeCameras) || 0);
+            // Highlight speaking ring directly on active camera tiles too!
+            const speakingByName = new Map();
+            for (const p of participants) {
+                if (p && p.name) speakingByName.set(p.name.toLowerCase(), Boolean(p.speaking));
+            }
+            for (const rec of tiles.values()) {
+                const isSpk = rec.name ? Boolean(speakingByName.get(rec.name.toLowerCase())) : false;
+                rec.el.classList.toggle('speaking', isSpk);
+            }
+
+            // Voice-only participants (in VC, not currently showing a live camera)
+            const voiceOnly = participants.filter(p => !p.hasCamera && !(p.name && camNameSet.has(p.name.toLowerCase())));
+
+            // 1. Camera Grid visibility & smart 6-col count attribute
+            if (camCount <= 1) camGrid.setAttribute('data-count', '1');
+            else if (camCount <= 6) camGrid.setAttribute('data-count', String(camCount));
+            else camGrid.setAttribute('data-count', 'many');
+            camGrid.classList.toggle('hidden', camCount === 0);
+
+            // 2. Mixed call: show compact Voice Strip below cameras for voice-only friends
+            const showStrip = camCount > 0 && voiceOnly.length > 0;
+            voiceStrip.classList.toggle('visible', showStrip);
+            stageEl.classList.toggle('has-voice-strip', showStrip);
+            if (showStrip) {
+                const stripHtml = voiceOnly.map(p => {
+                    const spk = p.speaking ? ' speaking' : '';
+                    const bg = p.avatar ? '' : ` style="background:${colorForName(p.name)}"`;
+                    const mutedHtml = p.muted ? '<span class="muted-dot" title="Muted"></span>' : '';
+                    return `
+                        <div class="voice-chip${spk}" title="${esc(p.name)} (in voice, camera off)">
+                            <span class="chip-av"${bg}>${avatarInnerHtml(p)}</span>
+                            <span class="chip-name">${esc(p.name)}</span>
+                            ${mutedHtml}
+                        </div>
+                    `;
+                }).join('');
+                setHtmlIfChanged(voiceStrip, stripHtml);
+            } else {
+                setHtmlIfChanged(voiceStrip, '');
+            }
+
+            // 3. Voice-only call (0 cameras, 1+ participants in VC): show Voice Participant Cards
+            const showVoiceGrid = camCount === 0 && participants.length > 0;
+            voiceGrid.classList.toggle('visible', showVoiceGrid);
+            if (showVoiceGrid) {
+                const gridHtml = participants.map(p => {
+                    const spk = p.speaking ? ' speaking' : '';
+                    const bg = p.avatar ? '' : ` style="background:${colorForName(p.name)}"`;
+                    const mutedBadge = p.muted
+                        ? `<span class="vc-muted-badge" title="Muted"><svg viewBox="0 0 24 24"><line x1="1" y1="1" x2="23" y2="23"></line><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"></path></svg></span>`
+                        : '';
+                    const subTxt = p.speaking ? 'Speaking' : (p.muted ? 'Muted' : 'In Voice');
+                    return `
+                        <div class="voice-card${spk}">
+                            <div class="vc-av-wrap">
+                                <div class="vc-av"${bg}>${avatarInnerHtml(p)}</div>
+                                ${mutedBadge}
+                            </div>
+                            <div class="vc-name">${esc(p.name)}</div>
+                            <div class="vc-sub">${subTxt}</div>
+                        </div>
+                    `;
+                }).join('');
+                setHtmlIfChanged(voiceGrid, gridHtml);
+            } else {
+                setHtmlIfChanged(voiceGrid, '');
+            }
+
+            // 4. Empty state (0 cameras AND 0 other participants detected)
+            const showEmpty = camCount === 0 && participants.length === 0;
+            emptyStage.classList.toggle('hidden', !showEmpty);
+            if (showEmpty) {
+                if (appState && appState.activeCameras > 0) {
+                    emptyTitle.textContent = 'Connecting camera feed...';
+                    emptySub.textContent = 'Starting live video stream...';
+                } else {
+                    emptyTitle.textContent = 'Waiting for others...';
+                    emptySub.textContent = 'Cameras and voice participants in this channel appear here automatically.';
+                }
+            }
+
+            // 5. Compact Pill Mini Avatars (live speaking glow even when minimized!)
+            const pillAvatars = document.getElementById('pill-avatars');
+            if (pillAvatars) {
+                if (participants.length > 0) {
+                    const shown = participants.slice(0, 3);
+                    const avHtml = shown.map(p => {
+                        const spk = p.speaking ? ' speaking' : '';
+                        const bg = p.avatar ? '' : ` style="background:${colorForName(p.name)}"`;
+                        return `<span class="mini-av${spk}"${bg} title="${esc(p.name)}">${avatarInnerHtml(p)}</span>`;
+                    }).join('');
+                    setHtmlIfChanged(pillAvatars, avHtml);
+                    pillAvatars.classList.add('visible');
+                } else {
+                    setHtmlIfChanged(pillAvatars, '');
+                    pillAvatars.classList.remove('visible');
+                }
+            }
+
+            // 6. Camera / Voice Badges on Pill & Header
+            const reportedCams = Math.max(camCount, (appState && appState.activeCameras) || 0);
             const pillBadge = document.getElementById('pill-cam-badge');
             const hdrBadge = document.getElementById('hdr-cam-badge');
+
             if (pillBadge) {
-                pillBadge.textContent = shownCount === 1 ? '1 Cam' : `${shownCount} Cams`;
-                pillBadge.classList.toggle('has-cams', shownCount > 0);
+                if (reportedCams > 0) {
+                    pillBadge.textContent = reportedCams === 1 ? '1 Cam' : `${reportedCams} Cams`;
+                    pillBadge.className = 'cam-badge visible';
+                } else if (participants.length > 0) {
+                    pillBadge.textContent = participants.length > 3 ? `+${participants.length - 3}` : `${participants.length}`;
+                    pillBadge.className = 'cam-badge visible voice-only';
+                } else {
+                    pillBadge.className = 'cam-badge';
+                }
             }
+
             if (hdrBadge) {
-                hdrBadge.textContent = String(shownCount);
-                hdrBadge.classList.toggle('has-cams', shownCount > 1);
+                if (reportedCams > 1) {
+                    hdrBadge.textContent = `${reportedCams} Cams`;
+                    hdrBadge.className = 'cam-badge visible';
+                } else if (reportedCams === 0 && participants.length > 0) {
+                    hdrBadge.textContent = `${participants.length} in VC`;
+                    hdrBadge.className = 'cam-badge visible voice-only';
+                } else if (reportedCams === 1 && voiceOnly.length > 0) {
+                    hdrBadge.textContent = `+${voiceOnly.length} VC`;
+                    hdrBadge.className = 'cam-badge visible voice-only';
+                } else {
+                    hdrBadge.className = 'cam-badge';
+                }
             }
         }
 
@@ -625,7 +1038,7 @@
             tiles.delete(streamId);
             try { rec.video.srcObject = null; } catch (e) {}
             try { rec.el.remove(); } catch (e) {}
-            updateGridLayout();
+            renderStageAndBadges();
         }
 
         function clearAllTiles() {
@@ -633,7 +1046,7 @@
                 removeTile(sid);
             }
             activeMeta = {};
-            updateGridLayout();
+            renderStageAndBadges();
         }
 
         function upsertTile(streamId, stream, track) {
@@ -680,9 +1093,10 @@
                 });
                 video.addEventListener('resize', markReady);
                 video.addEventListener('playing', markReady);
+                video.addEventListener('timeupdate', markReady);
 
                 camGrid.appendChild(el);
-                rec = { el, video, nameEl, stream: null, track: null };
+                rec = { el, video, nameEl, stream: null, track: null, name: label };
                 tiles.set(streamId, rec);
             }
 
@@ -698,10 +1112,14 @@
                 });
             }
             if (label) {
+                rec.name = label;
                 rec.nameEl.textContent = label;
                 rec.nameEl.style.display = '';
             }
-            updateGridLayout();
+            if (rec.video.videoWidth > 0 && rec.video.videoHeight > 0) {
+                rec.el.classList.add('ready');
+            }
+            renderStageAndBadges();
         }
 
         function syncTilesWithMeta(meta) {
@@ -715,12 +1133,13 @@
                     const rec = tiles.get(sid);
                     const nm = meta[sid] && meta[sid].name;
                     if (rec && nm) {
+                        rec.name = nm;
                         rec.nameEl.textContent = nm;
                         rec.nameEl.style.display = '';
                     }
                 }
             }
-            updateGridLayout();
+            renderStageAndBadges();
         }
 
         function closeReceiverPC() {
@@ -760,7 +1179,6 @@
                 if (!ev || !ev.track || ev.track.kind !== 'video') return;
                 const stream = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
                 const streamId = stream.id;
-                // Only render if track is still active (if meta exists, check membership)
                 if (Object.keys(activeMeta).length > 0 && !activeMeta[streamId]) return;
                 upsertTile(streamId, stream, ev.track);
             };
@@ -804,6 +1222,7 @@
             }
 
             if (msg.type === 'offer' && msg.sdp) {
+                lastOfferAt = Date.now();
                 try {
                     const sid = msg.sessionId || sessionId || `${Date.now()}-rx`;
                     if (msg.meta) syncTilesWithMeta(msg.meta);
@@ -820,8 +1239,7 @@
                         sessionId: sid,
                         sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
                     });
-                    // Deterministic mid-based sync: guarantees reused Unified Plan transceivers
-                    // always mount/remount cleanly across camera off/on cycles
+                    // Deterministic mid-based sync for all simultaneous cameras
                     if (msg.meta) {
                         const transceivers = typeof pc.getTransceivers === 'function' ? pc.getTransceivers() : [];
                         for (const [streamId, info] of Object.entries(msg.meta)) {
@@ -856,12 +1274,21 @@
             }
         });
 
-        // Self-healing watchdog: if remote cameras are reported active but we have 0 tiles, re-handshake
+        // Self-healing watchdog: re-handshakes if remote cam count > mounted tiles,
+        // and verifies videoWidth readiness so no tile ever gets stuck behind a spinner
         setInterval(() => {
-            if (appState && appState.inVoice && appState.activeCameras > 0 && tiles.size === 0) {
-                requestRelayHandshake(false);
+            for (const rec of tiles.values()) {
+                if (rec.video && rec.video.videoWidth > 0 && rec.video.videoHeight > 0 && !rec.el.classList.contains('ready')) {
+                    rec.el.classList.add('ready');
+                }
             }
-        }, 2500);
+            if (appState && appState.inVoice && appState.activeCameras > tiles.size) {
+                const quietMs = Date.now() - lastOfferAt;
+                if (tiles.size === 0 || quietMs > 3800) {
+                    requestRelayHandshake(false);
+                }
+            }
+        }, 2000);
 
         // =====================================================================
         // 2. SMOOTH CURSOR-TRACKED DRAGGING (WORKS EVERYWHERE ON OPENBOX X11!)
@@ -893,7 +1320,6 @@
 
         function onPointerMove(e) {
             if (!dragActive) return;
-            // Safety guard: if mouse button was released outside window, stop drag cleanly
             if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
                 finishPointerDrag(false);
                 return;
@@ -939,11 +1365,10 @@
 
         const pillZone = document.getElementById('pill-drag-zone');
         const headerZone = document.getElementById('header-drag-zone');
-        const stageZone = document.getElementById('stage-drag-zone');
 
         pillZone.addEventListener('pointerdown', (e) => startPointerDrag(pillZone, true, e));
         headerZone.addEventListener('pointerdown', (e) => startPointerDrag(headerZone, false, e));
-        stageZone.addEventListener('pointerdown', (e) => startPointerDrag(stageZone, false, e));
+        stageEl.addEventListener('pointerdown', (e) => startPointerDrag(stageEl, false, e));
 
         window.addEventListener('pointermove', onPointerMove);
         window.addEventListener('pointerup', () => finishPointerDrag(true));
@@ -979,7 +1404,6 @@
             document.getElementById('btn-cam').classList.toggle('active-blue', Boolean(st.cameraOn));
             document.getElementById('btn-stream').classList.toggle('active-red', Boolean(st.streaming));
 
-            // Manage WebRTC relay lifecycle cleanly across VC joins & leaves
             if (st.inVoice && !lastInVoice) {
                 requestRelayHandshake(true);
             } else if (!st.inVoice && lastInVoice) {
@@ -990,7 +1414,7 @@
             }
             lastInVoice = Boolean(st.inVoice);
 
-            updateGridLayout();
+            renderStageAndBadges();
         }
 
         function toggleExpand(val) {
