@@ -43,10 +43,34 @@ function isFlatpakInstalledSync(appId) {
   return null;
 }
 
+function buildSessionEnv() {
+  const env = Object.assign({}, process.env);
+  if (!env.DISPLAY) env.DISPLAY = ':0';
+  if (!env.XAUTHORITY) {
+    const homeXauth = path.join(os.homedir(), '.Xauthority');
+    if (fs.existsSync(homeXauth)) env.XAUTHORITY = homeXauth;
+  }
+  if (!env.XDG_RUNTIME_DIR && typeof process.getuid === 'function') {
+    const rtDir = `/run/user/${process.getuid()}`;
+    if (fs.existsSync(rtDir)) env.XDG_RUNTIME_DIR = rtDir;
+  }
+  if (!env.DBUS_SESSION_BUS_ADDRESS && env.XDG_RUNTIME_DIR && fs.existsSync(`${env.XDG_RUNTIME_DIR}/bus`)) {
+    env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${env.XDG_RUNTIME_DIR}/bus`;
+  }
+  return env;
+}
+
 async function detectDesktopClient() {
   const fpScope = isFlatpakInstalledSync(FLATPAK_ID);
   if (fpScope) {
-    return { installed: true, kind: 'flatpak', scope: fpScope, label: 'Vesktop (Flatpak)', bin: 'flatpak', args: ['run', FLATPAK_ID] };
+    return {
+      installed: true,
+      kind: 'flatpak',
+      scope: fpScope,
+      label: `Vesktop (Flatpak ${fpScope})`,
+      bin: 'flatpak',
+      args: ['run', fpScope === 'system' ? '--system' : '--user', FLATPAK_ID]
+    };
   }
   const vesktopBin = await execCmd('which', ['vesktop'], 2500);
   if (vesktopBin.ok && vesktopBin.stdout.trim()) {
@@ -64,6 +88,7 @@ function init(hostApi) {
   let flyoutWin = null;
   let pollTimer = null;
   let installing = false;
+  let launchGraceUntil = 0;
 
   let state = {
     installed: false,
@@ -222,7 +247,7 @@ function init(hostApi) {
   async function refreshStatus() {
     const info = await detectDesktopClient();
     const wasRunning = state.running;
-    const isRunning = await checkRunningProcess();
+    const isRunning = (await checkRunningProcess()) || (Date.now() < launchGraceUntil);
     state.installed = info.installed;
     state.clientLabel = info.label;
     state.running = isRunning;
@@ -267,17 +292,48 @@ function init(hostApi) {
       } catch (e) {}
     }
 
+    const logDir = path.join(os.homedir(), '.config', 'streaming-device');
+    const logPath = path.join(logDir, 'discord-stream.log');
+    try { fs.mkdirSync(logDir, { recursive: true, mode: 0o700 }); } catch (e) {}
+
+    let stderrBuf = '';
     const child = spawn(info.bin, info.args, {
-      stdio: 'ignore',
+      stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
-      env: Object.assign({}, process.env, {
-        DISPLAY: process.env.DISPLAY || ':0'
-      })
+      env: buildSessionEnv()
     });
+    const appendLog = (chunk) => {
+      const txt = chunk.toString('utf8');
+      stderrBuf = (stderrBuf + txt).slice(-1200);
+      try { fs.appendFileSync(logPath, txt); } catch (e) {}
+    };
+    if (child.stdout) child.stdout.on('data', appendLog);
+    if (child.stderr) child.stderr.on('data', appendLog);
     child.unref();
     proc = child;
-    child.on('exit', () => {
+    launchGraceUntil = Date.now() + 5000;
+
+    child.on('error', (err) => {
+      launchGraceUntil = 0;
+      state.lastMessage = `Failed to launch ${info.label}: ${err.message}`;
       if (proc === child) proc = null;
+      refreshStatus().catch(() => {});
+    });
+
+    child.on('exit', (code) => {
+      if (proc === child) proc = null;
+      if (code && code !== 0) {
+        launchGraceUntil = 0;
+        const tail = stderrBuf.trim().split('\n').filter(Boolean).slice(-2).join(' | ');
+        state.lastMessage = tail || `${info.label} exited with code ${code} (see ~/.config/streaming-device/discord-stream.log)`;
+        hostApi.showSystemToast({
+          eyebrow: 'Discord Stream',
+          title: 'Failed to Launch Discord',
+          body: state.lastMessage,
+          type: 'error',
+          durationMs: 7000
+        });
+      }
       setTimeout(() => refreshStatus().catch(() => {}), 600);
     });
 
