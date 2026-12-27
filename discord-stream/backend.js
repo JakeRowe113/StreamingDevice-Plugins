@@ -1,16 +1,17 @@
 /**
- * discord-stream/backend.js
- * Main-process backend for the Discord Stream plugin.
+ * discord-stream/backend.js (v2.0.0)
+ * Clean, gesture-safe main-process backend for Discord Stream.
  *
- * Features:
- * - Persistent background Discord Electron window (persist:discord-stream,
- *   backgroundThrottling: false) for uninterrupted VC & Go Live streaming.
- * - Zero-picker full-interface screen share via desktopCapturer.
- * - Echo-free PipeWire stereo system audio (apps -> capture sink -> TV + Go Live,
- *   while Discord VC voices play directly to TV hardware speakers via setSinkId).
- * - USB Mic & Camera device selection + Camera On/Off control.
- * - Collapsible Active Call Flyout overlay (floating pill -> live PiP Camera Grid
- *   + quick Mute/Cam/Deafen/Stream/Disconnect bar over any app).
+ * Flow:
+ * 1. Runs https://discord.com/app quietly in a persistent background window
+ *    (partition: persist:discord-stream, backgroundThrottling: false).
+ * 2. connectChannel({ guildId, channelId, autoStream }):
+ *    - Prepares PipeWire echo-free audio bridge BEFORE starting Go Live.
+ *    - Joins the Voice Channel via joinChannel().
+ *    - If autoStream is true, invokes clickShareScreenNow() in a fresh
+ *      executeJavaScript(..., true) user-gesture call so Chromium's
+ *      getDisplayMedia() succeeds immediately with Electron's desktopCapturer.
+ * 3. Manages the floating Call & Cameras Flyout whenever inVoice && !docked.
  */
 const fs = require('fs');
 const os = require('os');
@@ -38,8 +39,7 @@ const DEFAULT_CONFIG = {
 function loadConfig() {
   try {
     if (fs.existsSync(CONFIG_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-      return Object.assign({}, DEFAULT_CONFIG, parsed);
+      return Object.assign({}, DEFAULT_CONFIG, JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')));
     }
   } catch (e) {}
   return Object.assign({}, DEFAULT_CONFIG);
@@ -83,6 +83,7 @@ function init(hostApi) {
     audioAttached: false,
     audioBridgeReady: false,
     audioBridgeError: '',
+    lastError: '',
     config: Object.assign({}, config)
   };
 
@@ -103,8 +104,6 @@ function init(hostApi) {
   function pushConfigToDiscord() {
     if (!discordWin || discordWin.isDestroyed()) return;
     try {
-      // Keep Discord voice audio unmuted so people in the call play through the TV speakers;
-      // echo-free separation is handled by PipeWire + setSinkId().
       discordWin.webContents.setAudioMuted(false);
       discordWin.webContents.send('discord-stream-config-update', Object.assign({}, config, {
         audioSourceLabel: SOURCE_DESC,
@@ -134,10 +133,7 @@ function init(hostApi) {
     ses.setPermissionRequestHandler((_wc, permission, callback) => {
       callback(ALLOWED_PERMS.has(permission));
     });
-
-    ses.setPermissionCheckHandler((_wc, permission) => {
-      return ALLOWED_PERMS.has(permission);
-    });
+    ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMS.has(permission));
 
     ses.setDisplayMediaRequestHandler(async (_request, callback) => {
       try {
@@ -147,12 +143,15 @@ function init(hostApi) {
         });
         const primary = sources && sources[0];
         if (!primary) {
+          state.lastError = 'No X11 screen source available for capture.';
+          broadcastState();
           callback({});
           return;
         }
         callback({ video: primary });
       } catch (err) {
-        console.error('[discord-stream] Display media capture failed:', err);
+        state.lastError = err.message || 'Display capture failed';
+        broadcastState();
         callback({});
       }
     });
@@ -170,25 +169,9 @@ function init(hostApi) {
     return {
       x: Math.round(cb.x + Math.max(0, Number(rect.x) || 0)),
       y: Math.round(cb.y + Math.max(0, Number(rect.y) || 0)),
-      width: Math.max(320, Math.round(Number(rect.width) || (cb.width - 320))),
+      width: Math.max(320, Math.round(Number(rect.width) || cb.width)),
       height: Math.max(240, Math.round(Number(rect.height) || cb.height))
     };
-  }
-
-  async function runDiscordAction(actionName, arg) {
-    if (!discordWin || discordWin.isDestroyed()) {
-      return { ok: false, message: 'Open Discord first.' };
-    }
-    try {
-      const argCode = arg === undefined ? '' : JSON.stringify(arg);
-      const res = await discordWin.webContents.executeJavaScript(
-        `window.__sdDiscordActions && typeof window.__sdDiscordActions[${JSON.stringify(actionName)}] === 'function' ? window.__sdDiscordActions[${JSON.stringify(actionName)}](${argCode}) : { ok: false, message: 'Discord is still loading.' }`,
-        true
-      );
-      return res || { ok: false, message: 'Action unavailable.' };
-    } catch (err) {
-      return { ok: false, message: err.message || 'Could not trigger Discord action.' };
-    }
   }
 
   function pinAboveKiosk(win, focus = false) {
@@ -204,10 +187,26 @@ function init(hostApi) {
     } catch (e) {}
   }
 
+  async function runDiscordAction(actionName, arg) {
+    if (!discordWin || discordWin.isDestroyed()) {
+      return { ok: false, message: 'Discord is still starting up.' };
+    }
+    try {
+      const argCode = arg === undefined ? '' : JSON.stringify(arg);
+      const res = await discordWin.webContents.executeJavaScript(
+        `window.__sdDiscordActions && typeof window.__sdDiscordActions[${JSON.stringify(actionName)}] === 'function' ? window.__sdDiscordActions[${JSON.stringify(actionName)}](${argCode}) : { ok: false, message: 'Discord is still loading.' }`,
+        true
+      );
+      return res || { ok: false, message: 'Action unavailable.' };
+    } catch (err) {
+      return { ok: false, message: err.message || 'Could not trigger Discord action.' };
+    }
+  }
+
   function ensureFlyoutWindow() {
     if (flyoutWin && !flyoutWin.isDestroyed()) return flyoutWin;
     const win = new BrowserWindow({
-      width: 216,
+      width: 248,
       height: 44,
       show: false,
       frame: false,
@@ -229,19 +228,13 @@ function init(hostApi) {
     }
     win.loadFile(path.join(__dirname, 'discord-flyout.html')).catch(() => {});
     win.once('ready-to-show', () => {
-      if ((state.inVoice || state.streaming) && !docked) {
-        syncFlyoutAndPipLayout();
-      }
+      if ((state.inVoice || state.streaming) && !docked) syncFlyoutAndPipLayout();
     });
     win.webContents.on('did-finish-load', () => {
       try { win.webContents.send('discord-stream-state', Object.assign({}, state)); } catch (e) {}
-      if ((state.inVoice || state.streaming) && !docked) {
-        syncFlyoutAndPipLayout();
-      }
+      if ((state.inVoice || state.streaming) && !docked) syncFlyoutAndPipLayout();
     });
-    win.on('closed', () => {
-      flyoutWin = null;
-    });
+    win.on('closed', () => { flyoutWin = null; });
     flyoutWin = win;
     return win;
   }
@@ -324,7 +317,7 @@ function init(hostApi) {
     configureSession();
 
     const win = new BrowserWindow({
-      width: 960,
+      width: 1120,
       height: 720,
       show: false,
       frame: false,
@@ -385,6 +378,23 @@ function init(hostApi) {
     return win;
   }
 
+  async function prepareAudioIfEnabled() {
+    if (!config.includeAudio) {
+      audioBridgeReady = false;
+      audioBridgeError = '';
+      hwSinkDesc = '';
+      pushConfigToDiscord();
+      return;
+    }
+    const res = await audioBridge.ensureReady({ echoFree: Boolean(config.echoFree) });
+    audioBridgeReady = Boolean(res.ok);
+    audioBridgeError = res.ok ? '' : (res.reason || 'Audio bridge unavailable');
+    hwSinkDesc = res.hwSinkDesc || '';
+    pushConfigToDiscord();
+    // Brief settle so Chromium's PipeWire device list sees the new remap-source
+    if (res.ok) await new Promise(r => setTimeout(r, 260));
+  }
+
   const mainWin = typeof hostApi.getMainWindow === 'function' ? hostApi.getMainWindow() : null;
   const onMainBoundsChange = () => syncDockedBounds();
   const onMainNavigate = (_e, url) => {
@@ -399,20 +409,17 @@ function init(hostApi) {
   }
 
   // Internal IPC from discord-preload.js
-  hostApi.handle('discord-stream-internal-prepare-audio', async () => {
-    if (!config.includeAudio) {
-      audioBridgeReady = false;
-      audioBridgeError = '';
-      broadcastState();
-      return { ok: false, disabled: true };
-    }
-    const res = await audioBridge.ensureReady({ echoFree: Boolean(config.echoFree) });
-    audioBridgeReady = Boolean(res.ok);
-    audioBridgeError = res.ok ? '' : (res.reason || 'Audio bridge unavailable');
-    hwSinkDesc = res.hwSinkDesc || '';
-    pushConfigToDiscord();
+  hostApi.on('discord-stream-internal-error', (_e, msg) => {
+    if (!msg) return;
+    state.lastError = String(msg);
+    hostApi.showSystemToast({
+      eyebrow: 'Discord Stream',
+      title: 'Stream Notice',
+      body: state.lastError,
+      type: 'error',
+      durationMs: 6000
+    });
     broadcastState();
-    return res;
   });
 
   hostApi.on('discord-stream-internal-status', (_e, incoming) => {
@@ -429,33 +436,26 @@ function init(hostApi) {
     state.cameraOn = Boolean(incoming.cameraOn);
     state.activeCameras = Number(incoming.activeCameras) || 0;
     state.audioAttached = Boolean(incoming.audioAttached);
+    if (state.streaming) state.lastError = '';
 
     if (!wasStreaming && state.streaming) {
       const ch = state.channelName ? `#${state.channelName}` : 'Voice Channel';
       hostApi.showSystemToast({
         eyebrow: 'Discord Stream',
         title: 'Live in Discord VC',
-        body: `Streaming entire interface to ${ch} (${config.resolution}p ${config.fps}fps${config.includeAudio ? ' + Audio' : ''})`,
+        body: `Streaming to ${ch} (${config.resolution}p ${config.fps}fps${config.includeAudio ? ' + Audio' : ''})`,
         type: 'success',
-        durationMs: 6000
+        durationMs: 5500
       });
     } else if (wasStreaming && !state.streaming) {
       audioBridge.teardown().catch(() => {});
       audioBridgeReady = false;
       hwSinkDesc = '';
-      hostApi.showSystemToast({
-        eyebrow: 'Discord Stream',
-        title: 'Stream Stopped',
-        body: state.inVoice ? 'Still connected to Voice Channel.' : 'Disconnected from Discord stream.',
-        type: 'info',
-        durationMs: 4500
-      });
     }
 
     if (wasInVoice !== state.inVoice || wasStreaming !== state.streaming) {
       syncFlyoutAndPipLayout();
     }
-
     broadcastState();
   });
 
@@ -466,11 +466,12 @@ function init(hostApi) {
       audioBridge.teardown().catch(() => {});
       audioBridgeReady = false;
       hwSinkDesc = '';
+      syncFlyoutAndPipLayout();
       broadcastState();
     }
   });
 
-  // Public IPC for discord-stream.html, discord-flyout.html, and Home banner
+  // Public IPC
   hostApi.handle('discord-stream-get-state', () => Object.assign({}, state));
 
   hostApi.handle('discord-stream-ensure-bg', () => {
@@ -492,6 +493,7 @@ function init(hostApi) {
 
   hostApi.handle('discord-stream-connect-channel', async (_e, opts = {}) => {
     ensureDiscordWindow();
+    state.lastError = '';
     const guildId = String(opts.guildId || '');
     const channelId = String(opts.channelId || '');
     const channelName = String(opts.channelName || '');
@@ -502,15 +504,19 @@ function init(hostApi) {
     if (channelName) config.lastChannelName = channelName;
     saveConfig(config);
 
-    if (autoStream && config.includeAudio) {
-      const res = await audioBridge.ensureReady({ echoFree: Boolean(config.echoFree) });
-      audioBridgeReady = Boolean(res.ok);
-      audioBridgeError = res.ok ? '' : (res.reason || '');
-      hwSinkDesc = res.hwSinkDesc || '';
-      broadcastState();
+    if (autoStream) {
+      await prepareAudioIfEnabled();
     }
-    pushConfigToDiscord();
-    return await runDiscordAction('connectChannel', { guildId, channelId, autoStream });
+    const joinRes = await runDiscordAction('joinChannel', { guildId, channelId });
+    if (!joinRes || !joinRes.ok) {
+      return joinRes || { ok: false, message: 'Could not join voice channel.' };
+    }
+    if (autoStream) {
+      // Fresh executeJavaScript(..., true) user gesture right after voice connects!
+      await new Promise(r => setTimeout(r, 400));
+      return await runDiscordAction('clickShareScreenNow');
+    }
+    return { ok: true };
   });
 
   hostApi.handle('discord-stream-show', (_e, rect) => {
@@ -560,9 +566,7 @@ function init(hostApi) {
     return { ok: true };
   });
 
-  hostApi.handle('discord-stream-list-devices', async () => {
-    return await runDiscordAction('listDevices');
-  });
+  hostApi.handle('discord-stream-list-devices', async () => await runDiscordAction('listDevices'));
 
   hostApi.handle('discord-stream-set-options', (_e, opts = {}) => {
     if (opts.resolution === 720 || opts.resolution === 1080) config.resolution = opts.resolution;
@@ -579,15 +583,9 @@ function init(hostApi) {
 
   hostApi.handle('discord-stream-go-live', async () => {
     ensureDiscordWindow();
-    if (config.includeAudio) {
-      const res = await audioBridge.ensureReady({ echoFree: Boolean(config.echoFree) });
-      audioBridgeReady = Boolean(res.ok);
-      audioBridgeError = res.ok ? '' : (res.reason || '');
-      hwSinkDesc = res.hwSinkDesc || '';
-      broadcastState();
-    }
-    pushConfigToDiscord();
-    return await runDiscordAction('goLive');
+    state.lastError = '';
+    await prepareAudioIfEnabled();
+    return await runDiscordAction('clickShareScreenNow');
   });
 
   hostApi.handle('discord-stream-stop-stream', async () => {
@@ -597,6 +595,7 @@ function init(hostApi) {
     hwSinkDesc = '';
     state.streaming = false;
     state.audioAttached = false;
+    syncFlyoutAndPipLayout();
     broadcastState();
     return res;
   });
