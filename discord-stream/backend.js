@@ -350,10 +350,32 @@ function init(hostApi) {
       broadcastState();
     });
 
+    const checkUrlLoggedIn = () => {
+      if (!win || win.isDestroyed()) return;
+      const url = win.webContents.getURL() || '';
+      const isChannels = /discord\.com\/channels\//i.test(url);
+      if (isChannels && !state.loggedIn) {
+        state.loggedIn = true;
+        broadcastState();
+      } else if (/discord\.com\/(login|register)/i.test(url) && state.loggedIn) {
+        state.loggedIn = false;
+        broadcastState();
+      }
+    };
+
     win.webContents.on('did-finish-load', () => {
       state.loading = false;
       pushConfigToDiscord();
+      checkUrlLoggedIn();
       broadcastState();
+    });
+
+    win.webContents.on('did-navigate', () => {
+      checkUrlLoggedIn();
+    });
+
+    win.webContents.on('did-navigate-in-page', () => {
+      checkUrlLoggedIn();
     });
 
     win.on('closed', () => {
@@ -426,7 +448,8 @@ function init(hostApi) {
     if (!incoming || typeof incoming !== 'object') return;
     const wasStreaming = state.streaming;
     const wasInVoice = state.inVoice;
-    state.loggedIn = Boolean(incoming.loggedIn);
+    const urlNow = (discordWin && !discordWin.isDestroyed()) ? (discordWin.webContents.getURL() || '') : '';
+    state.loggedIn = Boolean(incoming.loggedIn || /discord\.com\/channels\//i.test(urlNow));
     state.inVoice = Boolean(incoming.inVoice);
     state.channelName = String(incoming.channelName || '');
     state.guildName = String(incoming.guildName || '');

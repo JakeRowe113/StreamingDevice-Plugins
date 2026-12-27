@@ -34,11 +34,11 @@
     return { x: 0, y: 70, width: window.innerWidth, height: Math.max(240, window.innerHeight - 70) };
   }
 
-  function syncRawVisibility(loggedIn) {
-    const shouldShowRaw = Boolean(manualRaw || (currentState && !currentState.loading && !loggedIn));
+  function syncRawVisibility() {
+    const shouldShowRaw = Boolean(manualRaw);
     document.body.classList.toggle('show-raw', shouldShowRaw);
     const backBtn = document.getElementById('btn-back-picker');
-    if (backBtn) backBtn.style.display = (shouldShowRaw && loggedIn) ? '' : 'none';
+    if (backBtn) backBtn.style.display = shouldShowRaw ? '' : 'none';
 
     if (shouldShowRaw && !showingRaw) {
       showingRaw = true;
@@ -46,12 +46,15 @@
     } else if (!shouldShowRaw && showingRaw) {
       showingRaw = false;
       ipcRenderer.invoke('discord-stream-hide').catch(() => {});
+      if (currentState && currentState.loggedIn) {
+        setTimeout(() => window.loadGuilds(false), 350);
+      }
     }
   }
 
   window.setRawDiscord = function (show) {
     manualRaw = Boolean(show);
-    syncRawVisibility(Boolean(currentState && currentState.loggedIn));
+    syncRawVisibility();
   };
 
   window.openSettings = function () {
@@ -65,7 +68,7 @@
 
   window.closeSettings = function () {
     document.getElementById('settings-overlay')?.classList.remove('open');
-    syncRawVisibility(Boolean(currentState && currentState.loggedIn));
+    syncRawVisibility();
   };
 
   function renderCta() {
@@ -208,12 +211,19 @@
     currentState = st;
     const cfg = st.config || { resolution: 1080, fps: 30, includeAudio: true, echoFree: true };
 
+    // Automatically exit raw Discord login screen as soon as sign-in completes!
+    if (!wasLoggedIn && st.loggedIn && manualRaw) {
+      manualRaw = false;
+      showToast('Signed in! Loading your servers...');
+    }
+
     if (!document.getElementById('settings-overlay')?.classList.contains('open')) {
-      syncRawVisibility(Boolean(st.loggedIn));
+      syncRawVisibility();
     }
 
     if (st.loggedIn && (!wasLoggedIn || !guildsLoadedOnce)) {
-      setTimeout(() => window.loadGuilds(false), 500);
+      setTimeout(() => window.loadGuilds(false), 700);
+      setTimeout(() => { if (!guildsLoadedOnce) window.loadGuilds(false); }, 2500);
     }
 
     // Top status pill
@@ -232,9 +242,11 @@
       }
     }
 
-    // Switch between Picker view and Live Call view
+    // Switch between Sign-In view, Picker view, and Live Call view
     const inCall = Boolean(st.inVoice || st.streaming);
-    document.getElementById('view-picker')?.classList.toggle('active', !inCall);
+    const needSignIn = !st.loggedIn && !inCall;
+    document.getElementById('view-signin')?.classList.toggle('active', needSignIn);
+    document.getElementById('view-picker')?.classList.toggle('active', !needSignIn && !inCall);
     document.getElementById('view-live')?.classList.toggle('active', inCall);
 
     if (inCall) {

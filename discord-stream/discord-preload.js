@@ -264,7 +264,8 @@ const MAIN_WORLD_HOOK = `
     const rtcPanel = document.querySelector('[class*="rtcConnectionStatus"], [aria-label*="Voice Connected"], [class*="connection_"] a[href*="/channels/"]');
     const streaming = isStreamLive() || Boolean(stopStreamBtn);
     const inVoice = Boolean(disconnectBtn || rtcPanel || camOnBtn || camOffBtn || streaming);
-    const loggedIn = Boolean(muteBtn || deafenBtn || document.querySelector('[aria-label="User Settings"], [data-list-item-id^="guildsnav___"]'));
+    const onChannelsUrl = /\\/channels\\//i.test(location.pathname || '');
+    const loggedIn = Boolean(onChannelsUrl || muteBtn || deafenBtn || document.querySelector('[aria-label="User Settings"], [data-list-item-id^="guildsnav___"]'));
 
     let channelName = '';
     let guildName = '';
@@ -319,12 +320,10 @@ const MAIN_WORLD_HOOK = `
   window.__sdDiscordActions = {
     listGuilds: () => {
       try {
-        const items = Array.from(document.querySelectorAll('[data-list-item-id^="guildsnav___"]'));
         const guilds = [];
         const seen = new Set();
-        for (const el of items) {
-          const rawId = (el.getAttribute('data-list-item-id') || '').replace('guildsnav___', '');
-          if (!/^\\d+$/.test(rawId) || seen.has(rawId)) continue;
+        const addGuild = (rawId, el) => {
+          if (!/^\\d+$/.test(rawId) || seen.has(rawId)) return;
           seen.add(rawId);
           const rawName = el.getAttribute('data-dnd-name')
             || el.getAttribute('aria-label')
@@ -334,8 +333,23 @@ const MAIN_WORLD_HOOK = `
           const name = rawName.replace(/,\\s*\\d+\\s+unread.*$/i, '').replace(/,\\s*\\d+\\s+mention.*$/i, '').trim();
           const img = el.querySelector('img');
           const icon = img ? (img.getAttribute('src') || '') : '';
-          guilds.push({ id: rawId, name, icon });
+          guilds.push({ id: rawId, name: name || ('Server ' + rawId.slice(-4)), icon });
+        };
+
+        // Strategy 1: classic guildsnav___ data-list-item-id
+        for (const el of Array.from(document.querySelectorAll('[data-list-item-id^="guildsnav___"]'))) {
+          const rawId = (el.getAttribute('data-list-item-id') || '').replace('guildsnav___', '');
+          addGuild(rawId, el);
         }
+
+        // Strategy 2: nav links pointing to /channels/<guildId>
+        if (guilds.length === 0) {
+          for (const a of Array.from(document.querySelectorAll('nav a[href^="/channels/"]'))) {
+            const m = (a.getAttribute('href') || '').match(/^\\/channels\\/(\\d+)/);
+            if (m) addGuild(m[1], a);
+          }
+        }
+
         return { ok: true, guilds };
       } catch (e) {
         return { ok: false, guilds: [], message: e.message };
@@ -345,33 +359,47 @@ const MAIN_WORLD_HOOK = `
       try {
         const gid = String(guildId || '').trim();
         if (!/^\\d+$/.test(gid)) return { ok: false, channels: [], message: 'Invalid server ID' };
-        const guildEl = document.querySelector('[data-list-item-id="guildsnav___' + gid + '"]');
+        const guildEl = document.querySelector('[data-list-item-id="guildsnav___' + gid + '"]')
+          || document.querySelector('nav a[href^="/channels/' + gid + '"]');
         if (guildEl) {
           guildEl.click();
-          await new Promise(r => setTimeout(r, 550));
+          await new Promise(r => setTimeout(r, 650));
         }
-        const items = Array.from(document.querySelectorAll('[data-list-item-id^="channels___"]'));
+
         const channels = [];
         const seen = new Set();
-        for (const el of items) {
-          const cid = (el.getAttribute('data-list-item-id') || '').replace('channels___', '');
-          if (!/^\\d+$/.test(cid) || seen.has(cid)) continue;
+        const tryAddChannel = (cid, el) => {
+          if (!/^\\d+$/.test(cid) || seen.has(cid)) return;
           const aria = (el.getAttribute('aria-label') || '').toLowerCase();
           const parentAria = (el.parentElement && el.parentElement.getAttribute('aria-label') || '').toLowerCase();
-          const isVoice = aria.includes('voice channel')
-            || parentAria.includes('voice channel')
-            || aria.includes('stage channel')
+          const hasVoiceIcon = Boolean(el.querySelector('svg path[d*="11.383"], svg path[d*="M12 3a1 1 0 0 0-1-1"]'));
+          const isVoice = aria.includes('voice')
+            || parentAria.includes('voice')
+            || aria.includes('stage')
+            || hasVoiceIcon
             || Boolean(el.closest('[class*="modeConnected"]'));
-          if (!isVoice) continue;
+          if (!isVoice) return;
           seen.add(cid);
           let name = (el.querySelector('[class*="name_"], [class*="channelName_"]')?.textContent || '').trim();
           if (!name) {
             name = (el.getAttribute('aria-label') || el.textContent || '')
               .replace(/\\s*\\(voice channel\\).*$/i, '')
               .replace(/\\s*\\(stage channel\\).*$/i, '')
+              .replace(/,\\s*voice channel.*$/i, '')
               .trim();
           }
           channels.push({ id: cid, guildId: gid, name: name || ('Voice ' + cid.slice(-4)) });
+        };
+
+        for (const el of Array.from(document.querySelectorAll('[data-list-item-id^="channels___"]'))) {
+          const cid = (el.getAttribute('data-list-item-id') || '').replace('channels___', '');
+          tryAddChannel(cid, el);
+        }
+        if (channels.length === 0) {
+          for (const a of Array.from(document.querySelectorAll('a[href^="/channels/' + gid + '/"]'))) {
+            const m = (a.getAttribute('href') || '').match(/^\\/channels\\/\\d+\\/(\\d+)/);
+            if (m) tryAddChannel(m[1], a);
+          }
         }
         return { ok: true, guildId: gid, channels };
       } catch (e) {
@@ -502,8 +530,10 @@ const MAIN_WORLD_HOOK = `
 `;
 
 function injectMainWorldHook() {
-  webFrame.executeJavaScript(MAIN_WORLD_HOOK, true).catch(() => {});
+  webFrame.executeJavaScript(MAIN_WORLD_HOOK, true).catch((err) => {
+    console.error('[discord-preload] Hook injection error:', err);
+  });
 }
 
 window.addEventListener('DOMContentLoaded', injectMainWorldHook);
-injectMainWorldHook();
+window.addEventListener('load', injectMainWorldHook);

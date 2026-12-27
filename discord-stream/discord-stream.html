@@ -506,7 +506,7 @@
             </div>
         </div>
         <div class="top-group">
-            <button class="icon-btn" id="btn-back-picker" style="display: none;" onclick="setRawDiscord(false)">← Back to Picker</button>
+            <button class="icon-btn" id="btn-back-picker" style="display: none; background: #5865F2; border-color: #5865F2; color: #fff;" onclick="setRawDiscord(false)">✓ Done / Back to Picker</button>
             <div class="status-pill" id="top-status-pill">
                 <span class="dot"></span>
                 <span id="top-status-text">Connecting...</span>
@@ -517,6 +517,17 @@
 
     <!-- MAIN STAGE -->
     <main class="stage">
+        <!-- VIEW 0: FIRST-TIME SIGN IN PROMPT -->
+        <section class="view" id="view-signin">
+            <div class="live-card">
+                <div class="hero-head">
+                    <h1>Sign In to Discord</h1>
+                    <p>Sign in once with your Discord QR code or email. After that, you'll just pick a server, pick a channel, and hit Stream.</p>
+                </div>
+                <button class="btn blurple" onclick="setRawDiscord(true)">Sign In with Discord</button>
+            </div>
+        </section>
+
         <!-- VIEW 1: PICK SERVER -> PICK CHANNEL -> STREAM -->
         <section class="view active" id="view-picker">
             <div class="hero-head">
