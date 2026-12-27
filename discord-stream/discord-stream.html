@@ -15,8 +15,8 @@
         :root {
             --bg: #08080c;
             --rail: #101118;
-            --surface: #171822;
-            --surface-hover: #1f2130;
+            --surface: #151621;
+            --surface-hover: #1e2030;
             --border: rgba(255, 255, 255, 0.08);
             --border-strong: rgba(255, 255, 255, 0.18);
             --text: #f4f4f5;
@@ -52,7 +52,7 @@
 
         /* === LEFT CONTROL RAIL === */
         .rail {
-            width: 320px;
+            width: 326px;
             flex-shrink: 0;
             height: 100vh;
             background: linear-gradient(180deg, #11121a 0%, #0b0c12 100%);
@@ -60,7 +60,7 @@
             display: flex;
             flex-direction: column;
             padding: 18px 16px;
-            gap: 14px;
+            gap: 12px;
             overflow-y: auto;
             z-index: 20;
         }
@@ -78,7 +78,6 @@
             gap: 10px;
             font-weight: 700;
             font-size: 1rem;
-            letter-spacing: -0.01em;
         }
 
         .brand-icon {
@@ -101,13 +100,10 @@
             background: rgba(255, 255, 255, 0.06);
             border: 1px solid var(--border);
             color: var(--text);
-            text-decoration: none;
             font-size: 0.82rem;
             font-weight: 600;
             cursor: pointer;
-            transition: background 0.15s ease, border-color 0.15s ease;
         }
-
         .home-btn:hover, .home-btn:focus {
             background: rgba(255, 255, 255, 0.12);
             border-color: var(--border-strong);
@@ -118,14 +114,24 @@
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: 14px;
-            padding: 14px;
+            padding: 13px;
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 9px;
+        }
+
+        .card.in-voice-alert {
+            border-color: rgba(74, 222, 128, 0.45);
+            background: linear-gradient(135deg, rgba(74, 222, 128, 0.1) 0%, var(--surface) 70%);
+        }
+
+        .card.is-live-alert {
+            border-color: rgba(239, 68, 68, 0.55);
+            background: linear-gradient(135deg, rgba(239, 68, 68, 0.14) 0%, var(--surface) 70%);
         }
 
         .card-label {
-            font-size: 0.7rem;
+            font-size: 0.69rem;
             font-weight: 700;
             letter-spacing: 0.11em;
             text-transform: uppercase;
@@ -139,8 +145,8 @@
         }
 
         .status-dot {
-            width: 9px;
-            height: 9px;
+            width: 10px;
+            height: 10px;
             border-radius: 50%;
             background: var(--muted);
             flex-shrink: 0;
@@ -148,13 +154,13 @@
 
         .status-dot.voice {
             background: var(--success);
-            box-shadow: 0 0 10px rgba(74, 222, 128, 0.65);
+            box-shadow: 0 0 10px rgba(74, 222, 128, 0.7);
         }
 
         .status-dot.live {
             background: #ef4444;
-            box-shadow: 0 0 12px rgba(239, 68, 68, 0.85);
-            animation: live-pulse 1.6s ease-in-out infinite;
+            box-shadow: 0 0 12px rgba(239, 68, 68, 0.9);
+            animation: live-pulse 1.5s ease-in-out infinite;
         }
 
         @keyframes live-pulse {
@@ -163,8 +169,8 @@
         }
 
         .status-title {
-            font-size: 0.94rem;
-            font-weight: 650;
+            font-size: 0.95rem;
+            font-weight: 700;
             color: #fff;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -180,8 +186,8 @@
         .btn {
             width: 100%;
             border-radius: 11px;
-            padding: 11px 14px;
-            font-size: 0.86rem;
+            padding: 10px 14px;
+            font-size: 0.84rem;
             font-weight: 650;
             cursor: pointer;
             border: 1px solid var(--border);
@@ -191,24 +197,22 @@
             align-items: center;
             justify-content: center;
             gap: 8px;
-            transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+            transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
         }
-
         .btn:hover:not(:disabled), .btn:focus:not(:disabled) {
             background: rgba(255, 255, 255, 0.12);
             border-color: var(--border-strong);
             outline: none;
         }
-
         .btn:active:not(:disabled) { transform: scale(0.98); }
         .btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
         .btn.blurple {
             background: var(--blurple);
             border-color: var(--blurple);
-            color: #ffffff;
+            color: #fff;
         }
-        .btn.blurple:hover:not(:disabled), .btn.blurple:focus:not(:disabled) {
+        .btn.blurple:hover:not(:disabled) {
             background: var(--blurple-hover);
             border-color: var(--blurple-hover);
         }
@@ -228,6 +232,12 @@
             color: #fca5a5;
         }
 
+        .btn.cam-on {
+            background: rgba(88, 101, 242, 0.24);
+            border-color: rgba(88, 101, 242, 0.65);
+            color: #c7d2fe;
+        }
+
         .btn-grid {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -239,7 +249,7 @@
             align-items: center;
             justify-content: space-between;
             gap: 10px;
-            font-size: 0.82rem;
+            font-size: 0.81rem;
             color: #e4e4e7;
         }
 
@@ -256,13 +266,12 @@
             background: transparent;
             border: none;
             color: var(--soft);
-            font-size: 0.76rem;
+            font-size: 0.75rem;
             font-weight: 650;
             padding: 5px 10px;
             border-radius: 7px;
             cursor: pointer;
         }
-
         .seg button.active {
             background: var(--blurple);
             color: #fff;
@@ -279,22 +288,15 @@
             font-family: inherit;
         }
 
-        .btn.cam-on {
-            background: rgba(88, 101, 242, 0.24);
-            border-color: rgba(88, 101, 242, 0.65);
-            color: #c7d2fe;
-        }
-
         .toggle-label {
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 10px;
-            font-size: 0.82rem;
+            font-size: 0.81rem;
             color: #e4e4e7;
             cursor: pointer;
         }
-
         .toggle-label input {
             width: 17px;
             height: 17px;
@@ -302,59 +304,232 @@
             cursor: pointer;
         }
 
-        .hint-box {
-            font-size: 0.76rem;
-            color: var(--soft);
-            line-height: 1.45;
-            background: rgba(88, 101, 242, 0.08);
-            border: 1px solid rgba(88, 101, 242, 0.24);
-            border-radius: 10px;
-            padding: 10px 12px;
-        }
-
         .rail-footer {
             margin-top: auto;
             display: flex;
-            gap: 8px;
+            flex-direction: column;
+            gap: 7px;
         }
 
-        /* === RIGHT DOCKED DISCORD VIEWPORT === */
-        .discord-viewport {
+        /* === RIGHT MAIN AREA: CONSOLE CHANNEL PICKER OR RAW DISCORD === */
+        .main-pane {
             flex: 1;
             height: 100vh;
-            background: #1e1f22;
             position: relative;
+            background: radial-gradient(circle at 80% 18%, rgba(88, 101, 242, 0.16), transparent 52%), #090a0f;
             display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .console-view {
+            width: 100%;
+            height: 100%;
+            padding: 28px 34px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            overflow-y: auto;
+        }
+
+        .console-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+        }
+
+        .console-header h1 {
+            margin: 0;
+            font-size: 1.55rem;
+            font-weight: 750;
+            letter-spacing: -0.02em;
+        }
+
+        .console-header p {
+            margin: 4px 0 0;
+            font-size: 0.88rem;
+            color: var(--soft);
+        }
+
+        .section-block {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .section-title {
+            font-size: 0.74rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
+            color: var(--muted);
+        }
+
+        .guild-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+            gap: 10px;
+        }
+
+        .guild-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 13px;
+            padding: 12px 14px;
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            cursor: pointer;
+            color: var(--text);
+            text-align: left;
+            transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+        }
+        .guild-card:hover, .guild-card:focus {
+            background: var(--surface-hover);
+            border-color: var(--border-strong);
+            outline: none;
+        }
+        .guild-card.selected {
+            background: rgba(88, 101, 242, 0.2);
+            border-color: rgba(88, 101, 242, 0.72);
+            box-shadow: 0 0 20px rgba(88, 101, 242, 0.2);
+        }
+
+        .guild-avatar {
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            background: rgba(88, 101, 242, 0.22);
+            color: #c7d2fe;
+            font-weight: 750;
+            font-size: 0.9rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            overflow: hidden;
+        }
+        .guild-avatar img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .guild-name {
+            font-size: 0.88rem;
+            font-weight: 650;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .channel-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 10px;
+        }
+
+        .channel-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 13px;
+            padding: 14px 16px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            cursor: pointer;
+            color: var(--text);
+            text-align: left;
+            transition: background 0.15s ease, border-color 0.15s ease;
+        }
+        .channel-card:hover, .channel-card:focus {
+            background: var(--surface-hover);
+            border-color: var(--border-strong);
+            outline: none;
+        }
+        .channel-card.selected {
+            background: rgba(74, 222, 128, 0.14);
+            border-color: rgba(74, 222, 128, 0.65);
+            box-shadow: 0 0 20px rgba(74, 222, 128, 0.15);
+        }
+
+        .channel-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 9px;
+            background: rgba(255, 255, 255, 0.06);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--soft);
+            flex-shrink: 0;
+        }
+        .channel-card.selected .channel-icon {
+            background: rgba(74, 222, 128, 0.22);
+            color: var(--success);
+        }
+
+        .connect-bar {
+            margin-top: auto;
+            padding: 16px 20px;
+            border-radius: 16px;
+            background: rgba(21, 22, 33, 0.92);
+            border: 1px solid var(--border-strong);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .connect-actions {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .connect-actions .btn {
+            width: auto;
+            padding: 12px 22px;
+            font-size: 0.9rem;
+        }
+
+        .empty-state {
+            padding: 24px 18px;
+            border-radius: 13px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px dashed var(--border-strong);
+            color: var(--soft);
+            font-size: 0.86rem;
+        }
+
+        .discord-viewport {
+            position: absolute;
+            inset: 0;
+            background: #1e1f22;
+            display: none;
             align-items: center;
             justify-content: center;
         }
 
-        .loading-placeholder {
-            text-align: center;
-            color: var(--soft);
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 12px;
-        }
+        body.show-raw-discord .discord-viewport { display: flex; }
+        body.show-raw-discord .console-view { display: none; }
 
         .spinner {
-            width: 34px;
-            height: 34px;
+            width: 32px;
+            height: 32px;
             border-radius: 50%;
             border: 3px solid rgba(88, 101, 242, 0.25);
             border-top-color: var(--blurple);
             animation: spin 0.9s linear infinite;
         }
-
-        @keyframes spin {
-            to { transform: rotate(360deg); }
-        }
+        @keyframes spin { to { transform: rotate(360deg); } }
 
         .toast {
             position: fixed;
             bottom: 22px;
-            left: 160px;
+            left: 163px;
             transform: translateX(-50%) translateY(16px);
             background: rgba(20, 21, 30, 0.96);
             border: 1px solid var(--border-strong);
@@ -367,14 +542,10 @@
             pointer-events: none;
             transition: opacity 0.22s ease, transform 0.22s ease;
             z-index: 99;
-            max-width: 290px;
+            max-width: 295px;
             text-align: center;
         }
-
-        .toast.show {
-            opacity: 1;
-            transform: translateX(-50%) translateY(0);
-        }
+        .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
     </style>
 </head>
 <body>
@@ -390,51 +561,45 @@
                 <button class="home-btn" id="btn-back-home" onclick="returnHome()">← Home</button>
             </div>
 
-            <!-- LIVE STATUS -->
-            <div class="card">
-                <div class="card-label">Voice &amp; Stream Status</div>
+            <!-- LIVE STATUS CARD -->
+            <div class="card" id="status-card">
+                <div class="card-label">Active Call Status</div>
                 <div class="status-row">
                     <span class="status-dot" id="status-dot"></span>
                     <div class="status-title" id="status-title">Not in Voice</div>
                 </div>
-                <div class="status-sub" id="status-sub">Sign in on the right and click any Voice Channel to connect.</div>
+                <div class="status-sub" id="status-sub">Pick a server &amp; voice channel to connect.</div>
+                <button class="btn danger" id="btn-disconnect" style="display: none;" onclick="disconnectVc()">✕ Leave Voice Channel</button>
             </div>
 
-            <!-- PRIMARY STREAM ACTION -->
+            <!-- ACTIVE CALL CONTROLS -->
             <div class="card">
-                <div class="card-label">Interface Broadcast &amp; Call</div>
+                <div class="card-label">Call &amp; Broadcast</div>
                 <button class="btn blurple" id="btn-go-live" onclick="toggleGoLive()">Stream Entire Interface</button>
                 <div class="btn-grid">
                     <button class="btn" id="btn-mute" onclick="toggleMute()">Mute</button>
                     <button class="btn" id="btn-camera" onclick="toggleCamera()">Camera Off</button>
                 </div>
-                <div class="btn-grid">
-                    <button class="btn" id="btn-deafen" onclick="toggleDeafen()">Deafen</button>
-                    <button class="btn danger" id="btn-disconnect" style="display: none;" onclick="disconnectVc()">Leave VC</button>
-                </div>
+                <button class="btn" id="btn-deafen" onclick="toggleDeafen()">Deafen</button>
             </div>
 
-            <!-- MIC & CAMERA HARDWARE -->
+            <!-- USB MIC & CAMERA -->
             <div class="card">
                 <div class="opt-row">
                     <div class="card-label">USB Mic &amp; Camera</div>
                     <button class="btn" style="width: auto; padding: 4px 9px; font-size: 0.72rem;" onclick="refreshDevices()">Refresh</button>
                 </div>
-                <div style="display: flex; flex-direction: column; gap: 6px;">
-                    <label style="font-size: 0.74rem; color: var(--soft);">Microphone</label>
-                    <select class="dev-select" id="sel-mic" onchange="setMicDevice(this.value)">
-                        <option value="">System Default Mic</option>
-                    </select>
-                    <label style="font-size: 0.74rem; color: var(--soft); margin-top: 2px;">Camera</label>
-                    <select class="dev-select" id="sel-cam" onchange="setCamDevice(this.value)">
-                        <option value="">System Default Camera</option>
-                    </select>
-                </div>
+                <select class="dev-select" id="sel-mic" onchange="setMicDevice(this.value)">
+                    <option value="">System Default Mic</option>
+                </select>
+                <select class="dev-select" id="sel-cam" onchange="setCamDevice(this.value)">
+                    <option value="">System Default Camera</option>
+                </select>
             </div>
 
-            <!-- STREAM OPTIONS -->
+            <!-- STREAM SETTINGS -->
             <div class="card">
-                <div class="card-label">Stream Settings</div>
+                <div class="card-label">Stream Quality</div>
                 <div class="opt-row">
                     <span>Resolution</span>
                     <div class="seg">
@@ -453,27 +618,65 @@
                     <span>Include System Audio</span>
                     <input type="checkbox" id="chk-audio" checked onchange="setIncludeAudio(this.checked)">
                 </label>
-                <label class="toggle-label" title="Routes Discord VC voices directly to TV speakers while streaming app audio with zero echo">
+                <label class="toggle-label">
                     <span>Echo-Free TV Audio</span>
                     <input type="checkbox" id="chk-echofree" checked onchange="setEchoFree(this.checked)">
                 </label>
             </div>
 
-            <div class="hint-box" id="stream-hint">
-                <strong>Call Flyout:</strong> While in a VC, leaving this screen shows a floating pill in the top-right corner — click it anytime to pop open live cameras &amp; controls over any app.
-            </div>
-
             <div class="rail-footer">
-                <button class="btn" style="padding: 8px 10px; font-size: 0.78rem;" onclick="reloadDiscord()">Reload</button>
-                <button class="btn danger" style="padding: 8px 10px; font-size: 0.78rem;" onclick="signOutDiscord()">Sign Out</button>
+                <button class="btn" id="btn-toggle-raw" style="padding: 8px 10px; font-size: 0.78rem;" onclick="toggleRawDiscord()">Show Raw Discord UI</button>
+                <div class="btn-grid">
+                    <button class="btn" style="padding: 7px 8px; font-size: 0.76rem;" onclick="reloadDiscord()">Reload</button>
+                    <button class="btn danger" style="padding: 7px 8px; font-size: 0.76rem;" onclick="signOutDiscord()">Sign Out</button>
+                </div>
             </div>
         </aside>
 
-        <main class="discord-viewport" id="discord-viewport">
-            <div class="loading-placeholder">
-                <div class="spinner"></div>
-                <div style="font-size: 0.92rem; font-weight: 600;">Loading Discord...</div>
-                <div style="font-size: 0.78rem;">Sign in with QR code or email to join a voice channel</div>
+        <main class="main-pane">
+            <!-- CLEAN BOT-LIKE CHANNEL PICKER -->
+            <div class="console-view" id="console-view">
+                <div class="console-header">
+                    <div>
+                        <h1>Connect to Voice Channel</h1>
+                        <p>Choose a server &amp; voice channel below, then click Connect — Discord runs cleanly in the background.</p>
+                    </div>
+                    <button class="btn" style="width: auto; padding: 9px 16px;" onclick="loadGuilds(true)">↻ Refresh Channels</button>
+                </div>
+
+                <div class="section-block">
+                    <div class="section-title">1. Select Server</div>
+                    <div class="guild-grid" id="guild-grid">
+                        <div class="empty-state">Loading your Discord servers...</div>
+                    </div>
+                </div>
+
+                <div class="section-block">
+                    <div class="section-title" id="channels-heading">2. Select Voice Channel</div>
+                    <div class="channel-grid" id="channel-grid">
+                        <div class="empty-state">Pick a server above to see its voice channels.</div>
+                    </div>
+                </div>
+
+                <div class="connect-bar">
+                    <div>
+                        <div style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); font-weight: 700;">Selected Channel</div>
+                        <div style="font-size: 1rem; font-weight: 700; margin-top: 2px;" id="selected-channel-label">None selected</div>
+                    </div>
+                    <div class="connect-actions">
+                        <button class="btn" id="btn-connect-voice" disabled onclick="connectSelected(false)">Join Voice Only</button>
+                        <button class="btn blurple" id="btn-connect-stream" disabled onclick="connectSelected(true)">▶ Connect &amp; Stream Screen</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RAW DISCORD VIEWPORT (SHOWN ONLY FOR SIGN-IN OR WHEN TOGGLED) -->
+            <div class="discord-viewport" id="discord-viewport">
+                <div style="text-align: center; color: var(--soft); display: flex; flex-direction: column; align-items: center; gap: 12px;">
+                    <div class="spinner"></div>
+                    <div style="font-size: 0.92rem; font-weight: 600;">Loading Discord Sign-In...</div>
+                    <div style="font-size: 0.78rem;">Scan the QR code or sign in once — after that you'll get the clean channel picker</div>
+                </div>
             </div>
         </main>
     </div>

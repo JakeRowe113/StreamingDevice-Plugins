@@ -151,12 +151,17 @@
 <body>
     <div class="pill">
         <!-- COLLAPSED PILL -->
-        <div class="collapsed-view" onclick="toggleExpand(true)" title="Click to show Discord Call &amp; Cameras">
-            <div class="left-meta">
+        <div class="collapsed-view">
+            <div class="left-meta" onclick="toggleExpand(true)" title="Click to show Discord Call &amp; Cameras">
                 <span class="dot" id="col-dot"></span>
                 <span class="ch-name" id="col-label">Discord VC</span>
             </div>
-            <span class="expand-tag" id="col-tag">Cameras ▾</span>
+            <div style="display: flex; align-items: center; gap: 5px; flex-shrink: 0;">
+                <span class="expand-tag" id="col-tag" onclick="toggleExpand(true)">Call ▾</span>
+                <button class="ico-btn active-red" style="width: 26px; height: 26px; border-radius: 7px;" title="Leave Voice Channel" onclick="act('discord-stream-disconnect')">
+                    <svg viewBox="0 0 24 24" style="width: 13px; height: 13px;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </div>
         </div>
 
         <!-- EXPANDED HEADER BAR (LIVE CAMERA GRID DOCKED DIRECTLY BELOW) -->

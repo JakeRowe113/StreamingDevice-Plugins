@@ -29,7 +29,10 @@ const DEFAULT_CONFIG = {
   includeAudio: true,
   echoFree: true,
   micDeviceId: '',
-  camDeviceId: ''
+  camDeviceId: '',
+  lastGuildId: '',
+  lastChannelId: '',
+  lastChannelName: ''
 };
 
 function loadConfig() {
@@ -280,7 +283,7 @@ function init(hostApi) {
         pinAboveKiosk(discordWin, false);
       }
     } else {
-      const pillW = 216;
+      const pillW = 248;
       const pillH = 44;
       const x = Math.round(cb.x + cb.width - pillW - margin);
       const y = Math.round(cb.y + margin);
@@ -469,6 +472,46 @@ function init(hostApi) {
 
   // Public IPC for discord-stream.html, discord-flyout.html, and Home banner
   hostApi.handle('discord-stream-get-state', () => Object.assign({}, state));
+
+  hostApi.handle('discord-stream-ensure-bg', () => {
+    ensureDiscordWindow();
+    pushConfigToDiscord();
+    broadcastState();
+    return { ok: true, state: Object.assign({}, state) };
+  });
+
+  hostApi.handle('discord-stream-list-guilds', async () => {
+    ensureDiscordWindow();
+    return await runDiscordAction('listGuilds');
+  });
+
+  hostApi.handle('discord-stream-list-channels', async (_e, guildId) => {
+    ensureDiscordWindow();
+    return await runDiscordAction('listVoiceChannels', guildId);
+  });
+
+  hostApi.handle('discord-stream-connect-channel', async (_e, opts = {}) => {
+    ensureDiscordWindow();
+    const guildId = String(opts.guildId || '');
+    const channelId = String(opts.channelId || '');
+    const channelName = String(opts.channelName || '');
+    const autoStream = Boolean(opts.autoStream);
+
+    if (guildId) config.lastGuildId = guildId;
+    if (channelId) config.lastChannelId = channelId;
+    if (channelName) config.lastChannelName = channelName;
+    saveConfig(config);
+
+    if (autoStream && config.includeAudio) {
+      const res = await audioBridge.ensureReady({ echoFree: Boolean(config.echoFree) });
+      audioBridgeReady = Boolean(res.ok);
+      audioBridgeError = res.ok ? '' : (res.reason || '');
+      hwSinkDesc = res.hwSinkDesc || '';
+      broadcastState();
+    }
+    pushConfigToDiscord();
+    return await runDiscordAction('connectChannel', { guildId, channelId, autoStream });
+  });
 
   hostApi.handle('discord-stream-show', (_e, rect) => {
     const win = ensureDiscordWindow();

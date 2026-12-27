@@ -57,6 +57,9 @@ async function fetchBannerSlides() {
                 <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm-1 14.5v-9l7 4.5z" fill="currentColor" stroke="none"/></svg>
                 Open Discord Controls
               </a>
+              <button type="button" class="banner-btn" style="background: rgba(239, 68, 68, 0.22); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5);" onclick="require('electron').ipcRenderer.invoke('discord-stream-disconnect').then(() => location.reload())">
+                ✕ Leave VC
+              </button>
             </div>
           </div>
         </div>
@@ -77,6 +80,9 @@ async function fetchBannerSlides() {
             <a href="${href}" class="banner-btn" style="background: #5865F2; color: #ffffff;">
               Open Discord Stream
             </a>
+            <button type="button" class="banner-btn" style="background: rgba(239, 68, 68, 0.22); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5);" onclick="require('electron').ipcRenderer.invoke('discord-stream-disconnect').then(() => location.reload())">
+              ✕ Leave VC
+            </button>
           </div>
         </div>
       </div>

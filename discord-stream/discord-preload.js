@@ -355,7 +355,7 @@ const MAIN_WORLD_HOOK = `
             || el.getAttribute('aria-label')
             || (el.querySelector('img') && el.querySelector('img').getAttribute('alt'))
             || (el.textContent || '').trim()
-            || `Server ${rawId.slice(-4)}`;
+            || ('Server ' + rawId.slice(-4));
           const name = rawName.replace(/,\s*\d+\s+unread.*$/i, '').replace(/,\s*\d+\s+mention.*$/i, '').trim();
           const img = el.querySelector('img');
           const icon = img ? (img.getAttribute('src') || '') : '';
