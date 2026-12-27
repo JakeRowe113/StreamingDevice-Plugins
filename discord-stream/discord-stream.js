@@ -1,5 +1,5 @@
 /**
- * discord-stream/discord-stream.js (v2.0.0)
+ * discord-stream/discord-stream.js (v4.0.0 — Display-Only Edition)
  * Simple 3-step Discord Stream UI: Select Server -> Select Channel -> Stream.
  */
 (function () {
@@ -63,7 +63,6 @@
       ipcRenderer.invoke('discord-stream-hide').catch(() => {});
     }
     document.getElementById('settings-overlay')?.classList.add('open');
-    window.refreshDevices(true);
   };
 
   window.closeSettings = function () {
@@ -79,7 +78,7 @@
       btnStream.disabled = !ready;
       btnStream.textContent = connecting
         ? 'Connecting & Starting Stream...'
-        : (selectedChannelName ? `▶ Stream to #${selectedChannelName}` : '▶ Stream');
+        : (selectedChannelName ? `▶ Stream to #${selectedChannelName}` : '▶ Stream Screen & Audio');
     }
     if (btnVoice) btnVoice.disabled = !ready;
   }
@@ -194,11 +193,8 @@
         channelName: selectedChannelName,
         autoStream: Boolean(autoStream)
       });
-      if (res && !res.ok) {
-        showToast(res.message || 'Could not connect to channel.');
-      } else {
-        showToast(autoStream ? `Live in #${selectedChannelName}!` : `Joined #${selectedChannelName}`);
-      }
+      if (res && !res.ok) showToast(res.message || 'Could not connect to channel.');
+      else showToast(autoStream ? `Live in #${selectedChannelName}!` : `Connected to #${selectedChannelName}`);
     } finally {
       connecting = false;
       renderCta();
@@ -209,9 +205,8 @@
     if (!st) return;
     const wasLoggedIn = Boolean(currentState && currentState.loggedIn);
     currentState = st;
-    const cfg = st.config || { resolution: 1080, fps: 30, includeAudio: true, echoFree: true };
+    const cfg = st.config || { resolution: 1080, fps: 30, includeAudio: true };
 
-    // Automatically exit raw Discord login screen as soon as sign-in completes!
     if (!wasLoggedIn && st.loggedIn && manualRaw) {
       manualRaw = false;
       showToast('Signed in! Loading your servers...');
@@ -226,7 +221,6 @@
       setTimeout(() => { if (!guildsLoadedOnce) window.loadGuilds(false); }, 2500);
     }
 
-    // Top status pill
     const pill = document.getElementById('top-status-pill');
     const pillText = document.getElementById('top-status-text');
     if (pill && pillText) {
@@ -235,14 +229,13 @@
         pillText.textContent = st.channelName ? `LIVE • #${st.channelName}` : 'LIVE';
       } else if (st.inVoice) {
         pill.className = 'status-pill voice';
-        pillText.textContent = st.channelName ? `In VC • #${st.channelName}` : 'In Voice';
+        pillText.textContent = st.channelName ? `Connected • #${st.channelName}` : 'Connected';
       } else {
         pill.className = 'status-pill';
         pillText.textContent = st.loggedIn ? 'Ready' : (st.loading ? 'Loading...' : 'Sign In');
       }
     }
 
-    // Switch between Sign-In view, Picker view, and Live Call view
     const inCall = Boolean(st.inVoice || st.streaming);
     const needSignIn = !st.loggedIn && !inCall;
     document.getElementById('view-signin')?.classList.toggle('active', needSignIn);
@@ -255,34 +248,28 @@
       const title = document.getElementById('live-channel-title');
       const sub = document.getElementById('live-channel-sub');
       const streamBtn = document.getElementById('btn-live-stream');
+      const popupBtn = document.getElementById('btn-live-popup');
+      const pCount = Array.isArray(st.participants) ? st.participants.length : 0;
+
       if (badge) badge.className = st.streaming ? 'status-pill live' : 'status-pill voice';
-      if (badgeText) badgeText.textContent = st.streaming ? 'LIVE STREAMING' : 'IN VOICE CHANNEL';
+      if (badgeText) badgeText.textContent = st.streaming ? 'LIVE STREAMING' : 'CONNECTED';
       if (title) title.textContent = st.channelName ? `#${st.channelName}` : 'Voice Channel';
       if (sub) {
         const parts = [];
         if (st.guildName) parts.push(st.guildName);
         if (st.streaming) {
           parts.push(`${cfg.resolution}p ${cfg.fps}fps`);
-          parts.push(cfg.includeAudio ? (st.audioAttached ? 'System Audio ON' : 'System Audio') : 'Video Only');
-        } else {
-          parts.push('Connected to Voice');
+          parts.push(cfg.includeAudio ? (st.audioAttached ? 'TV Audio ON' : 'TV Audio Pending') : 'Video Only');
         }
-        const pCount = Array.isArray(st.participants) ? st.participants.length : 0;
-        if (pCount > 0) {
-          parts.push(`${pCount} other${pCount === 1 ? '' : 's'} in call`);
-        }
-        if (st.activeCameras > 0) {
-          parts.push(`${st.activeCameras} camera${st.activeCameras === 1 ? '' : 's'}`);
-        }
+        if (pCount > 0) parts.push(`${pCount} in call`);
+        if (st.activeCameras > 0) parts.push(`${st.activeCameras} camera${st.activeCameras === 1 ? '' : 's'}`);
         sub.textContent = parts.join(' • ');
       }
       if (streamBtn) {
         streamBtn.textContent = st.streaming ? '■ Stop Stream' : '▶ Start Stream';
         streamBtn.className = st.streaming ? 'btn active-red' : 'btn active-blue';
       }
-      const popupBtn = document.getElementById('btn-live-popup');
       if (popupBtn) {
-        const pCount = Array.isArray(st.participants) ? st.participants.length : 0;
         popupBtn.textContent = st.flyoutExpanded
           ? 'Minimize Popup'
           : (st.activeCameras > 0
@@ -290,23 +277,14 @@
             : (pCount > 0 ? `Show Call (${pCount})` : 'Open Call Popup'));
         popupBtn.classList.toggle('active-blue', Boolean(st.flyoutExpanded));
       }
-      const muteBtn = document.getElementById('btn-live-mute');
-      const camBtn = document.getElementById('btn-live-cam');
-      const deafenBtn = document.getElementById('btn-live-deafen');
-      if (muteBtn) { muteBtn.textContent = st.muted ? 'Unmute' : 'Mute'; muteBtn.classList.toggle('active-red', Boolean(st.muted)); }
-      if (camBtn) { camBtn.textContent = st.cameraOn ? 'Camera On' : 'Camera Off'; camBtn.classList.toggle('active-blue', Boolean(st.cameraOn)); }
-      if (deafenBtn) { deafenBtn.textContent = st.deafened ? 'Undeafen' : 'Deafen'; deafenBtn.classList.toggle('active-red', Boolean(st.deafened)); }
     }
 
-    // Sync Settings drawer controls
     document.getElementById('res-720')?.classList.toggle('active', Number(cfg.resolution) === 720);
     document.getElementById('res-1080')?.classList.toggle('active', Number(cfg.resolution) !== 720);
     document.getElementById('fps-30')?.classList.toggle('active', Number(cfg.fps) !== 60);
     document.getElementById('fps-60')?.classList.toggle('active', Number(cfg.fps) === 60);
     const chkAudio = document.getElementById('chk-audio');
-    const chkEcho = document.getElementById('chk-echofree');
     if (chkAudio) chkAudio.checked = Boolean(cfg.includeAudio);
-    if (chkEcho) chkEcho.checked = Boolean(cfg.echoFree);
     const popSize = st.popupSize || cfg.popupSize || 'md';
     document.getElementById('pop-sm')?.classList.toggle('active', popSize === 'sm');
     document.getElementById('pop-md')?.classList.toggle('active', popSize === 'md');
@@ -329,45 +307,20 @@
     }
   };
 
-  window.toggleMute = async function () { await ipcRenderer.invoke('discord-stream-toggle-mute').catch(() => {}); };
-  window.toggleCamera = async function () { await ipcRenderer.invoke('discord-stream-toggle-camera').catch(() => {}); };
-  window.toggleDeafen = async function () { await ipcRenderer.invoke('discord-stream-toggle-deafen').catch(() => {}); };
-  window.togglePopup = async function () { await ipcRenderer.invoke('discord-stream-toggle-flyout').catch(() => {}); };
-  window.setPopupSize = (popupSize) => ipcRenderer.invoke('discord-stream-set-options', { popupSize }).catch(() => {});
-  window.resetPopupPosition = async function () {
-    await ipcRenderer.invoke('discord-stream-reset-popup-pos').catch(() => {});
-    showToast('Popup position reset to top-right');
-  };
+  window.togglePopup = () => ipcRenderer.invoke('discord-stream-toggle-flyout').catch(() => {});
   window.disconnectVc = async function () {
     await ipcRenderer.invoke('discord-stream-disconnect').catch(() => {});
     showToast('Left Voice Channel');
   };
 
-  window.refreshDevices = async function (silent = false) {
-    const res = await ipcRenderer.invoke('discord-stream-list-devices').catch(() => null);
-    if (!res || !res.ok) return;
-    const cfg = (currentState && currentState.config) || {};
-    const selMic = document.getElementById('sel-mic');
-    const selCam = document.getElementById('sel-cam');
-    if (selMic) {
-      selMic.innerHTML = ['<option value="">System Default Microphone</option>']
-        .concat((res.mics || []).map(m => `<option value="${esc(m.deviceId)}">${esc(m.label || 'Microphone')}</option>`)).join('');
-      if (cfg.micDeviceId) selMic.value = cfg.micDeviceId;
-    }
-    if (selCam) {
-      selCam.innerHTML = ['<option value="">System Default Camera</option>']
-        .concat((res.cams || []).map(c => `<option value="${esc(c.deviceId)}">${esc(c.label || 'USB Camera')}</option>`)).join('');
-      if (cfg.camDeviceId) selCam.value = cfg.camDeviceId;
-    }
-    if (!silent) showToast(`Found ${(res.mics || []).length} mic(s) & ${(res.cams || []).length} camera(s)`);
-  };
-
-  window.setMicDevice = (micDeviceId) => ipcRenderer.invoke('discord-stream-set-options', { micDeviceId }).catch(() => {});
-  window.setCamDevice = (camDeviceId) => ipcRenderer.invoke('discord-stream-set-options', { camDeviceId }).catch(() => {});
   window.setResolution = (resolution) => ipcRenderer.invoke('discord-stream-set-options', { resolution }).catch(() => {});
   window.setFps = (fps) => ipcRenderer.invoke('discord-stream-set-options', { fps }).catch(() => {});
   window.setIncludeAudio = (includeAudio) => ipcRenderer.invoke('discord-stream-set-options', { includeAudio: Boolean(includeAudio) }).catch(() => {});
-  window.setEchoFree = (echoFree) => ipcRenderer.invoke('discord-stream-set-options', { echoFree: Boolean(echoFree) }).catch(() => {});
+  window.setPopupSize = (popupSize) => ipcRenderer.invoke('discord-stream-set-options', { popupSize }).catch(() => {});
+  window.resetPopupPosition = async function () {
+    await ipcRenderer.invoke('discord-stream-reset-popup-pos').catch(() => {});
+    showToast('Popup position reset to top-right');
+  };
 
   window.reloadDiscord = async function () {
     guildsLoadedOnce = false;
@@ -394,7 +347,6 @@
   });
 
   ipcRenderer.on('discord-stream-state', (_e, st) => applyState(st));
-
   ipcRenderer.invoke('discord-stream-ensure-bg')
     .then((res) => { if (res && res.state) applyState(res.state); })
     .catch(() => {});

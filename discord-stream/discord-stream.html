@@ -14,9 +14,9 @@
     <style>
         :root {
             --bg: #07070b;
-            --surface: rgba(20, 21, 30, 0.86);
+            --surface: rgba(20, 21, 30, 0.88);
             --surface-hover: rgba(30, 32, 46, 0.94);
-            --border: rgba(255, 255, 255, 0.08);
+            --border: rgba(255, 255, 255, 0.09);
             --border-strong: rgba(255, 255, 255, 0.18);
             --text: #f4f4f5;
             --soft: #a1a1aa;
@@ -52,7 +52,6 @@
                 radial-gradient(circle at 82% 85%, rgba(74, 222, 128, 0.12), transparent 50%);
         }
 
-        /* === TOP BAR === */
         .topbar {
             position: fixed;
             top: 0;
@@ -146,7 +145,6 @@
             50% { transform: scale(1.25); opacity: 0.6; }
         }
 
-        /* === MAIN STAGE === */
         .stage {
             position: relative;
             z-index: 10;
@@ -161,15 +159,13 @@
         .view {
             display: none;
             width: 100%;
-            max-width: 820px;
+            max-width: 780px;
             flex-direction: column;
-            gap: 24px;
+            gap: 22px;
         }
         .view.active { display: flex; }
 
-        .hero-head {
-            text-align: center;
-        }
+        .hero-head { text-align: center; }
         .hero-head h1 {
             margin: 0;
             font-size: 2rem;
@@ -294,7 +290,7 @@
 
         .btn {
             border-radius: 13px;
-            padding: 13px 28px;
+            padding: 13px 26px;
             font-size: 0.95rem;
             font-weight: 700;
             cursor: pointer;
@@ -361,7 +357,6 @@
         .subtle-link:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
         .subtle-link:disabled { opacity: 0.35; cursor: not-allowed; }
 
-        /* === LIVE CALL VIEW === */
         .live-card {
             background: var(--surface);
             border: 1px solid rgba(88, 101, 242, 0.45);
@@ -374,6 +369,15 @@
             gap: 20px;
         }
 
+        .mode-note {
+            font-size: 0.78rem;
+            color: var(--soft);
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border);
+            padding: 6px 12px;
+            border-radius: 999px;
+        }
+
         .live-controls {
             display: flex;
             flex-wrap: wrap;
@@ -381,7 +385,6 @@
             gap: 10px;
         }
 
-        /* === RAW DISCORD DOCK (SIGN-IN OR MANUAL) === */
         .raw-viewport {
             position: fixed;
             top: 70px;
@@ -406,7 +409,6 @@
         }
         @keyframes spin { to { transform: rotate(360deg); } }
 
-        /* === SETTINGS DRAWER === */
         .settings-overlay {
             position: fixed;
             inset: 0;
@@ -422,9 +424,7 @@
 
         .settings-panel {
             width: 100%;
-            max-width: 520px;
-            max-height: 86vh;
-            overflow-y: auto;
+            max-width: 480px;
             background: #11121a;
             border: 1px solid var(--border-strong);
             border-radius: 20px;
@@ -462,17 +462,6 @@
         }
         .seg button.active { background: var(--blurple); color: #fff; }
 
-        .dev-select {
-            width: 100%;
-            background: #090a10;
-            color: #f4f4f5;
-            border: 1px solid var(--border-strong);
-            border-radius: 10px;
-            padding: 9px 12px;
-            font-size: 0.84rem;
-            font-family: inherit;
-        }
-
         .toast {
             position: fixed;
             bottom: 24px;
@@ -496,17 +485,16 @@
 <body>
     <div class="ambient-bg"></div>
 
-    <!-- MINIMAL TOP BAR -->
     <header class="topbar">
         <div class="top-group">
-            <button class="icon-btn" id="btn-home" onclick="returnHome()">← Home</button>
+            <button class="icon-btn" onclick="returnHome()">← Home</button>
             <div class="brand-chip">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="#5865F2"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
                 <span>Discord Stream</span>
             </div>
         </div>
         <div class="top-group">
-            <button class="icon-btn" id="btn-back-picker" style="display: none; background: #5865F2; border-color: #5865F2; color: #fff;" onclick="setRawDiscord(false)">✓ Done / Back to Picker</button>
+            <button class="icon-btn" id="btn-back-picker" style="display: none; background: #5865F2; border-color: #5865F2; color: #fff;" onclick="setRawDiscord(false)">✓ Done / Back</button>
             <div class="status-pill" id="top-status-pill">
                 <span class="dot"></span>
                 <span id="top-status-text">Connecting...</span>
@@ -515,14 +503,13 @@
         </div>
     </header>
 
-    <!-- MAIN STAGE -->
     <main class="stage">
-        <!-- VIEW 0: FIRST-TIME SIGN IN PROMPT -->
+        <!-- VIEW 0: FIRST-TIME SIGN IN -->
         <section class="view" id="view-signin">
             <div class="live-card">
                 <div class="hero-head">
                     <h1>Sign In to Discord</h1>
-                    <p>Sign in once with your Discord QR code or email. After that, you'll just pick a server, pick a channel, and hit Stream.</p>
+                    <p>Sign in once with QR code or email. After that, pick a server and channel to put the big screen into your call.</p>
                 </div>
                 <button class="btn blurple" onclick="setRawDiscord(true)">Sign In with Discord</button>
             </div>
@@ -531,8 +518,8 @@
         <!-- VIEW 1: PICK SERVER -> PICK CHANNEL -> STREAM -->
         <section class="view active" id="view-picker">
             <div class="hero-head">
-                <h1>Stream to Discord</h1>
-                <p>Select a server and voice channel, then hit Stream.</p>
+                <h1>Stream Big Screen to Discord</h1>
+                <p>Deafened display-only mode — talk on your phone while the TV shares screen &amp; TV audio.</p>
             </div>
 
             <div>
@@ -553,12 +540,12 @@
             </div>
 
             <div class="cta-stack">
-                <button class="btn blurple" id="btn-stream-now" disabled onclick="connectSelected(true)">▶ Stream</button>
-                <button class="subtle-link" id="btn-voice-only" disabled onclick="connectSelected(false)">Join Voice Only (No Screen Share)</button>
+                <button class="btn blurple" id="btn-stream-now" disabled onclick="connectSelected(true)">▶ Stream Screen &amp; Audio</button>
+                <button class="subtle-link" id="btn-voice-only" disabled onclick="connectSelected(false)">Connect Without Screen Share</button>
             </div>
         </section>
 
-        <!-- VIEW 2: ACTIVE CALL / LIVE DASHBOARD -->
+        <!-- VIEW 2: ACTIVE LIVE DISPLAY -->
         <section class="view" id="view-live">
             <div class="live-card">
                 <div class="status-pill live" id="live-badge">
@@ -567,35 +554,33 @@
                 </div>
                 <div class="hero-head">
                     <h1 id="live-channel-title">#General</h1>
-                    <p id="live-channel-sub">Streaming entire interface • 1080p 30fps + System Audio</p>
+                    <p id="live-channel-sub">1080p 30fps • TV Audio ON</p>
                 </div>
+                <div class="mode-note">TV is deafened (display-only) — join on your phone to talk &amp; hear others</div>
                 <button class="btn blurple" onclick="returnHome()">Go Home (Keep Live in Background)</button>
                 <div class="live-controls">
-                    <button class="btn" id="btn-live-stream" onclick="toggleGoLive()">Stop Stream</button>
+                    <button class="btn" id="btn-live-stream" onclick="toggleGoLive()">■ Stop Stream</button>
                     <button class="btn" id="btn-live-popup" onclick="togglePopup()">Show Cameras</button>
-                    <button class="btn" id="btn-live-mute" onclick="toggleMute()">Mute</button>
-                    <button class="btn" id="btn-live-cam" onclick="toggleCamera()">Camera Off</button>
-                    <button class="btn" id="btn-live-deafen" onclick="toggleDeafen()">Deafen</button>
-                    <button class="btn danger" onclick="disconnectVc()">✕ Leave VC</button>
+                    <button class="btn danger" onclick="disconnectVc()">✕ Leave Channel</button>
                 </div>
             </div>
         </section>
     </main>
 
-    <!-- RAW DISCORD VIEWPORT (SIGN-IN OR MANUAL TROUBLESHOOTING) -->
+    <!-- RAW DISCORD LOGIN VIEWPORT -->
     <div class="raw-viewport" id="raw-viewport">
         <div style="text-align: center; color: var(--soft); display: flex; flex-direction: column; align-items: center; gap: 12px;">
             <div class="spinner"></div>
             <div style="font-size: 0.96rem; font-weight: 650;">Loading Discord...</div>
-            <div style="font-size: 0.8rem;">Sign in once with QR code or email, then you'll get the simple channel picker</div>
+            <div style="font-size: 0.8rem;">Sign in once with QR code or email</div>
         </div>
     </div>
 
-    <!-- SETTINGS DRAWER -->
+    <!-- MINIMAL SETTINGS DRAWER -->
     <div class="settings-overlay" id="settings-overlay" onclick="if(event.target===this) closeSettings()">
         <div class="settings-panel">
             <div class="s-row">
-                <h2 style="margin: 0; font-size: 1.15rem;">Discord Stream Settings</h2>
+                <h2 style="margin: 0; font-size: 1.15rem;">Stream Settings</h2>
                 <button class="icon-btn" onclick="closeSettings()">✕</button>
             </div>
 
@@ -614,15 +599,11 @@
                 </div>
             </div>
             <label class="s-row" style="cursor: pointer;">
-                <span>Include System Audio</span>
+                <span>Stream TV Audio</span>
                 <input type="checkbox" id="chk-audio" checked onchange="setIncludeAudio(this.checked)" style="width: 18px; height: 18px; accent-color: var(--blurple);">
             </label>
-            <label class="s-row" style="cursor: pointer;">
-                <span>Echo-Free TV Audio</span>
-                <input type="checkbox" id="chk-echofree" checked onchange="setEchoFree(this.checked)" style="width: 18px; height: 18px; accent-color: var(--blurple);">
-            </label>
             <div class="s-row">
-                <span>Camera Popup Size</span>
+                <span>Cameras Popup Size</span>
                 <div class="seg">
                     <button id="pop-sm" onclick="setPopupSize('sm')">Small</button>
                     <button id="pop-md" class="active" onclick="setPopupSize('md')">Medium</button>
@@ -630,21 +611,8 @@
                 </div>
             </div>
             <div class="s-row">
-                <span>Camera Popup Position</span>
+                <span>Cameras Popup Position</span>
                 <button class="btn" style="padding: 6px 12px; font-size: 0.78rem;" onclick="resetPopupPosition()">Reset to Top-Right</button>
-            </div>
-
-            <div style="border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 8px;">
-                <div class="s-row">
-                    <span style="font-weight: 650;">USB Mic &amp; Camera</span>
-                    <button class="subtle-link" onclick="refreshDevices()">↻ Refresh</button>
-                </div>
-                <select class="dev-select" id="sel-mic" onchange="setMicDevice(this.value)">
-                    <option value="">System Default Microphone</option>
-                </select>
-                <select class="dev-select" id="sel-cam" onchange="setCamDevice(this.value)">
-                    <option value="">System Default Camera</option>
-                </select>
             </div>
 
             <div style="border-top: 1px solid var(--border); padding-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
