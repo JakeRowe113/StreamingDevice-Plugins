@@ -43,7 +43,7 @@ install_handbrake() {
 
 eject_disc() {
     local dev=""
-    for d in /dev/sr0 /dev/cdrom /dev/dvd; do
+    for d in /dev/sr[0-9]* /dev/cdrom /dev/dvd; do
         if [[ -e "${d}" ]]; then
             dev="${d}"
             break

@@ -743,10 +743,21 @@
         return 'n/a';
     }
 
+    function findLinuxOpticalDev() {
+        try {
+            const srDevs = fs.readdirSync('/dev')
+                .filter(n => /^sr\d+$/.test(n))
+                .sort((a, b) => parseInt(a.slice(2), 10) - parseInt(b.slice(2), 10))
+                .map(n => `/dev/${n}`);
+            for (const d of [...srDevs, '/dev/cdrom', '/dev/dvd']) {
+                try { if (fs.existsSync(d)) return d; } catch (e) {}
+            }
+        } catch (e) {}
+        return null;
+    }
+
     async function refreshDriveAndSpace() {
-        const dev = ['/dev/sr0', '/dev/cdrom', '/dev/dvd'].find(d => {
-            try { return fs.existsSync(d); } catch (e) { return false; }
-        });
+        const dev = findLinuxOpticalDev();
 
         const badge = document.getElementById('rip-disc-badge');
         const text = document.getElementById('rip-disc-text');
@@ -1046,9 +1057,7 @@
     }
 
     async function doEjectDisc() {
-        const dev = ['/dev/sr0', '/dev/cdrom', '/dev/dvd'].find(d => {
-            try { return fs.existsSync(d); } catch (e) { return false; }
-        }) || '/dev/sr0';
+        const dev = findLinuxOpticalDev() || '/dev/sr0';
         await runCmd('udisksctl', ['unmount', '--no-user-interaction', '-b', dev], 3000);
         await runCmd('eject', ['-i', 'off', dev], 3000);
         let res = await runCmd('eject', [dev], 6000);
