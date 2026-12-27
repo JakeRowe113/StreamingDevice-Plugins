@@ -56,6 +56,7 @@ function init(hostApi) {
   const audioBridge = new SystemAudioBridge();
   let config = loadConfig();
   let discordWin = null;
+  let popoutWin = null;
   let flyoutWin = null;
   let docked = false;
   let flyoutExpanded = false;
@@ -246,8 +247,13 @@ function init(hostApi) {
       if (flyoutWin && !flyoutWin.isDestroyed()) {
         try { flyoutWin.hide(); } catch (e) {}
       }
+      if (popoutWin && !popoutWin.isDestroyed()) {
+        try {
+          popoutWin.setAlwaysOnTop(false);
+          popoutWin.hide();
+        } catch (e) {}
+      }
       if (!docked && discordWin && !discordWin.isDestroyed()) {
-        runDiscordAction('setPipMode', false).catch(() => {});
         try {
           discordWin.setAlwaysOnTop(false);
           discordWin.hide();
@@ -261,19 +267,21 @@ function init(hostApi) {
     const margin = 16;
 
     if (flyoutExpanded) {
-      const panelW = Math.min(400, Math.max(320, Math.round(cb.width * 0.28)));
+      const panelW = Math.min(420, Math.max(340, Math.round(cb.width * 0.3)));
       const barH = 50;
-      const pipH = Math.min(480, Math.max(260, Math.round(cb.height * 0.56)));
+      const popH = Math.min(500, Math.max(280, Math.round(cb.height * 0.56)));
       const x = Math.round(cb.x + cb.width - panelW - margin);
       const y = Math.round(cb.y + margin);
 
       try { fWin.setBounds({ x, y, width: panelW, height: barH }, false); } catch (e) {}
       pinAboveKiosk(fWin, false);
 
-      if (discordWin && !discordWin.isDestroyed()) {
-        runDiscordAction('setPipMode', true).catch(() => {});
-        try { discordWin.setBounds({ x, y: y + barH + 4, width: panelW, height: pipH }, false); } catch (e) {}
-        pinAboveKiosk(discordWin, false);
+      if (popoutWin && !popoutWin.isDestroyed()) {
+        try { popoutWin.setBounds({ x, y: y + barH + 4, width: panelW, height: popH }, false); } catch (e) {}
+        pinAboveKiosk(popoutWin, false);
+      } else {
+        // Trigger Discord's own native Pop Out cameras window
+        runDiscordAction('openNativePopout').catch(() => {});
       }
     } else {
       const pillW = 248;
@@ -284,11 +292,10 @@ function init(hostApi) {
       try { fWin.setBounds({ x, y, width: pillW, height: pillH }, false); } catch (e) {}
       pinAboveKiosk(fWin, false);
 
-      if (discordWin && !discordWin.isDestroyed()) {
-        runDiscordAction('setPipMode', false).catch(() => {});
+      if (popoutWin && !popoutWin.isDestroyed()) {
         try {
-          discordWin.setAlwaysOnTop(false);
-          discordWin.hide();
+          popoutWin.setAlwaysOnTop(false);
+          popoutWin.hide();
         } catch (e) {}
       }
     }
@@ -338,11 +345,60 @@ function init(hostApi) {
     win.webContents.setUserAgent(CHROME_LINUX_UA);
     win.webContents.setAudioMuted(false);
 
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      if (/^https:\/\/(discord\.com|discordapp\.com)/i.test(url)) {
-        win.loadURL(url).catch(() => {});
+    win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+      const u = String(url || '');
+      const fn = String(frameName || '');
+      // Allow Discord's native Call / Cameras Popout window!
+      if (!u || u === 'about:blank' || /discord\.com\/popout/i.test(u) || /popout/i.test(fn)) {
+        const cb = getMainContentBounds();
+        const panelW = Math.min(420, Math.max(340, Math.round(cb.width * 0.3)));
+        const popH = Math.min(500, Math.max(280, Math.round(cb.height * 0.56)));
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: panelW,
+            height: popH,
+            x: Math.round(cb.x + cb.width - panelW - 16),
+            y: Math.round(cb.y + 70),
+            frame: false,
+            alwaysOnTop: true,
+            skipTaskbar: true,
+            resizable: true,
+            movable: true,
+            backgroundColor: '#1e1f22',
+            webPreferences: {
+              partition: PARTITION,
+              backgroundThrottling: false
+            }
+          }
+        };
+      }
+      if (/^https:\/\/(discord\.com|discordapp\.com)/i.test(u)) {
+        win.loadURL(u).catch(() => {});
       }
       return { action: 'deny' };
+    });
+
+    win.webContents.on('did-create-window', (childWin) => {
+      if (popoutWin && !popoutWin.isDestroyed() && popoutWin !== childWin) {
+        try { popoutWin.destroy(); } catch (e) {}
+      }
+      popoutWin = childWin;
+      flyoutExpanded = true;
+      pinAboveKiosk(childWin, false);
+      childWin.once('ready-to-show', () => {
+        if (!docked && (state.inVoice || state.streaming)) {
+          syncFlyoutAndPipLayout();
+        }
+      });
+      childWin.on('closed', () => {
+        if (popoutWin === childWin) popoutWin = null;
+        flyoutExpanded = false;
+        syncFlyoutAndPipLayout();
+        broadcastState();
+      });
+      syncFlyoutAndPipLayout();
+      broadcastState();
     });
 
     win.webContents.on('did-start-loading', () => {
@@ -419,15 +475,25 @@ function init(hostApi) {
 
   const mainWin = typeof hostApi.getMainWindow === 'function' ? hostApi.getMainWindow() : null;
   const onMainBoundsChange = () => syncDockedBounds();
+  const onMainFocus = () => {
+    if (!docked && (state.inVoice || state.streaming)) {
+      if (flyoutWin && !flyoutWin.isDestroyed()) pinAboveKiosk(flyoutWin, false);
+      if (flyoutExpanded && popoutWin && !popoutWin.isDestroyed()) pinAboveKiosk(popoutWin, false);
+    }
+  };
   const onMainNavigate = (_e, url) => {
     if (docked && !String(url || '').includes('discord-stream.html')) {
       hideDiscordWindow();
+    } else if (!docked && (state.inVoice || state.streaming)) {
+      setTimeout(onMainFocus, 450);
     }
   };
   if (mainWin && !mainWin.isDestroyed()) {
     mainWin.on('move', onMainBoundsChange);
     mainWin.on('resize', onMainBoundsChange);
+    mainWin.on('focus', onMainFocus);
     mainWin.webContents.on('did-start-navigation', onMainNavigate);
+    mainWin.webContents.on('did-finish-load', onMainFocus);
   }
 
   // Internal IPC from discord-preload.js
@@ -550,7 +616,12 @@ function init(hostApi) {
     if (flyoutWin && !flyoutWin.isDestroyed()) {
       try { flyoutWin.hide(); } catch (e) {}
     }
-    runDiscordAction('setPipMode', false).catch(() => {});
+    if (popoutWin && !popoutWin.isDestroyed()) {
+      try {
+        popoutWin.setAlwaysOnTop(false);
+        popoutWin.hide();
+      } catch (e) {}
+    }
     const b = computeAbsoluteBounds(lastDockRect);
     if (b) {
       try { win.setBounds(b, false); } catch (e) {}
@@ -680,10 +751,16 @@ function init(hostApi) {
       try {
         mainWin.removeListener('move', onMainBoundsChange);
         mainWin.removeListener('resize', onMainBoundsChange);
+        mainWin.removeListener('focus', onMainFocus);
         mainWin.webContents.removeListener('did-start-navigation', onMainNavigate);
+        mainWin.webContents.removeListener('did-finish-load', onMainFocus);
       } catch (e) {}
     }
     audioBridge.teardown().catch(() => {});
+    if (popoutWin && !popoutWin.isDestroyed()) {
+      try { popoutWin.destroy(); } catch (e) {}
+    }
+    popoutWin = null;
     if (flyoutWin && !flyoutWin.isDestroyed()) {
       try { flyoutWin.destroy(); } catch (e) {}
     }

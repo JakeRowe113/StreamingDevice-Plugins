@@ -52,34 +52,6 @@ const MAIN_WORLD_HOOK = `
   let lastHwSinkDesc = '';
   let cachedHwOutputId = '';
 
-  function ensurePipStyles() {
-    if (document.getElementById('sd-pip-style')) return;
-    const style = document.createElement('style');
-    style.id = 'sd-pip-style';
-    style.textContent = \`
-      body.sd-flyout-pip nav[aria-label*="Server"],
-      body.sd-flyout-pip [class*="guilds_"],
-      body.sd-flyout-pip [class*="sidebar_"],
-      body.sd-flyout-pip [class*="sidebarList_"],
-      body.sd-flyout-pip [class*="membersWrap_"],
-      body.sd-flyout-pip [class*="chatContent_"] form,
-      body.sd-flyout-pip [class*="title_"][class*="container_"] {
-        display: none !important;
-      }
-      body.sd-flyout-pip [class*="base_"],
-      body.sd-flyout-pip [class*="content_"],
-      body.sd-flyout-pip [class*="callContainer_"],
-      body.sd-flyout-pip [class*="wrapper_"][class*="minimum_"] {
-        margin: 0 !important;
-        padding: 0 !important;
-        width: 100% !important;
-        height: 100% !important;
-        min-height: 100vh !important;
-      }
-    \`;
-    (document.head || document.documentElement).appendChild(style);
-  }
-
   function stopCompanionAudio() {
     if (activeAudioStream) {
       try { activeAudioStream.getTracks().forEach(t => t.stop()); } catch (e) {}
@@ -512,26 +484,27 @@ const MAIN_WORLD_HOOK = `
         return { ok: false, mics: [], cams: [], message: e.message };
       }
     },
-    setPipMode: async (enabled) => {
-      ensurePipStyles();
-      if (enabled) {
-        // Temporarily ensure sidebar is visible so clicking the RTC/voice channel link actually navigates to the Call / Cameras Grid
-        document.body.classList.remove('sd-flyout-pip');
+    openNativePopout: async () => {
+      try {
+        // Ensure Discord is viewing the active voice channel so the Pop Out button is mounted
         const rtcLink = document.querySelector('[class*="rtcConnectionStatus"] a, [class*="connection_"] a[href*="/channels/"], [class*="modeConnected"] a');
         if (rtcLink) {
           try { rtcLink.click(); } catch (e) {}
-          await new Promise(r => setTimeout(r, 220));
+          await new Promise(r => setTimeout(r, 300));
         }
-        document.body.classList.add('sd-flyout-pip');
-      } else {
-        document.body.classList.remove('sd-flyout-pip');
+        const popBtn = findButtonByLabels(['Pop Out', 'Popout', 'Open in Popout']);
+        if (!popBtn) {
+          return { ok: false, message: 'Pop Out button not found — open Raw Discord to pop out the call.' };
+        }
+        popBtn.click();
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, message: e.message };
       }
-      return { ok: true };
     }
   };
 
   patchMediaDevices();
-  ensurePipStyles();
   setInterval(reportNow, 1500);
   setTimeout(reportNow, 800);
 })();
