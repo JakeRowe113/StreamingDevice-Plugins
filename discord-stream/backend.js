@@ -86,7 +86,7 @@ function init(hostApi) {
   function broadcastState() {
     state.docked = docked;
     state.flyoutExpanded = flyoutExpanded;
-    state.flyoutVisible = Boolean(state.inVoice && !docked);
+    state.flyoutVisible = Boolean((state.inVoice || state.streaming) && !docked);
     state.audioBridgeReady = audioBridgeReady;
     state.audioBridgeError = audioBridgeError;
     state.config = Object.assign({}, config);
@@ -188,10 +188,23 @@ function init(hostApi) {
     }
   }
 
+  function pinAboveKiosk(win, focus = false) {
+    if (!win || win.isDestroyed()) return;
+    try {
+      win.setAlwaysOnTop(true, 'screen-saver');
+      if (typeof win.setVisibleOnAllWorkspaces === 'function') {
+        win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      }
+      if (focus) win.show();
+      else win.showInactive();
+      if (typeof win.moveTop === 'function') win.moveTop();
+    } catch (e) {}
+  }
+
   function ensureFlyoutWindow() {
     if (flyoutWin && !flyoutWin.isDestroyed()) return flyoutWin;
     const win = new BrowserWindow({
-      width: 210,
+      width: 216,
       height: 44,
       show: false,
       frame: false,
@@ -200,16 +213,28 @@ function init(hostApi) {
       skipTaskbar: true,
       resizable: false,
       movable: false,
-      focusable: true,
+      focusable: false,
       hasShadow: false,
       webPreferences: {
         nodeIntegration: true,
         contextIsolation: false
       }
     });
+    win.setAlwaysOnTop(true, 'screen-saver');
+    if (typeof win.setVisibleOnAllWorkspaces === 'function') {
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    }
     win.loadFile(path.join(__dirname, 'discord-flyout.html')).catch(() => {});
+    win.once('ready-to-show', () => {
+      if ((state.inVoice || state.streaming) && !docked) {
+        syncFlyoutAndPipLayout();
+      }
+    });
     win.webContents.on('did-finish-load', () => {
       try { win.webContents.send('discord-stream-state', Object.assign({}, state)); } catch (e) {}
+      if ((state.inVoice || state.streaming) && !docked) {
+        syncFlyoutAndPipLayout();
+      }
     });
     win.on('closed', () => {
       flyoutWin = null;
@@ -219,7 +244,7 @@ function init(hostApi) {
   }
 
   function syncFlyoutAndPipLayout() {
-    const shouldShowFlyout = Boolean(state.inVoice && !docked);
+    const shouldShowFlyout = Boolean((state.inVoice || state.streaming) && !docked);
     if (!shouldShowFlyout) {
       flyoutExpanded = false;
       if (flyoutWin && !flyoutWin.isDestroyed()) {
@@ -246,19 +271,13 @@ function init(hostApi) {
       const x = Math.round(cb.x + cb.width - panelW - margin);
       const y = Math.round(cb.y + margin);
 
-      try {
-        fWin.setBounds({ x, y, width: panelW, height: barH }, false);
-        fWin.setAlwaysOnTop(true, 'floating');
-        fWin.showInactive();
-      } catch (e) {}
+      try { fWin.setBounds({ x, y, width: panelW, height: barH }, false); } catch (e) {}
+      pinAboveKiosk(fWin, false);
 
       if (discordWin && !discordWin.isDestroyed()) {
         runDiscordAction('setPipMode', true).catch(() => {});
-        try {
-          discordWin.setBounds({ x, y: y + barH + 4, width: panelW, height: pipH }, false);
-          discordWin.setAlwaysOnTop(true, 'floating');
-          discordWin.showInactive();
-        } catch (e) {}
+        try { discordWin.setBounds({ x, y: y + barH + 4, width: panelW, height: pipH }, false); } catch (e) {}
+        pinAboveKiosk(discordWin, false);
       }
     } else {
       const pillW = 216;
@@ -266,11 +285,8 @@ function init(hostApi) {
       const x = Math.round(cb.x + cb.width - pillW - margin);
       const y = Math.round(cb.y + margin);
 
-      try {
-        fWin.setBounds({ x, y, width: pillW, height: pillH }, false);
-        fWin.setAlwaysOnTop(true, 'floating');
-        fWin.showInactive();
-      } catch (e) {}
+      try { fWin.setBounds({ x, y, width: pillW, height: pillH }, false); } catch (e) {}
+      pinAboveKiosk(fWin, false);
 
       if (discordWin && !discordWin.isDestroyed()) {
         runDiscordAction('setPipMode', false).catch(() => {});
@@ -433,7 +449,7 @@ function init(hostApi) {
       });
     }
 
-    if (wasInVoice !== state.inVoice) {
+    if (wasInVoice !== state.inVoice || wasStreaming !== state.streaming) {
       syncFlyoutAndPipLayout();
     }
 
@@ -467,10 +483,7 @@ function init(hostApi) {
     if (b) {
       try { win.setBounds(b, false); } catch (e) {}
     }
-    try {
-      win.setAlwaysOnTop(true, 'floating');
-      win.show();
-    } catch (e) {}
+    pinAboveKiosk(win, true);
     pushConfigToDiscord();
     broadcastState();
     return { ok: true, state: Object.assign({}, state) };
@@ -488,7 +501,7 @@ function init(hostApi) {
   });
 
   hostApi.handle('discord-stream-toggle-flyout', (_e, forceExpanded) => {
-    if (!state.inVoice || docked) return { ok: false };
+    if (!(state.inVoice || state.streaming) || docked) return { ok: false };
     flyoutExpanded = typeof forceExpanded === 'boolean' ? forceExpanded : !flyoutExpanded;
     syncFlyoutAndPipLayout();
     broadcastState();

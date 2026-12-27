@@ -280,12 +280,15 @@ const MAIN_WORLD_HOOK = `
   }
 
   function readStatus() {
-    const disconnectBtn = findButtonByLabels(['Disconnect']);
+    const disconnectBtn = findButtonByLabels(['Disconnect', 'Leave Voice']);
     const muteBtn = findButtonByLabels(['Mute']);
     const deafenBtn = findButtonByLabels(['Deafen']);
     const stopStreamBtn = findButtonByLabels(['Stop Streaming']);
     const camOffBtn = findButtonByLabels(['Turn Off Camera']);
-    const inVoice = Boolean(disconnectBtn);
+    const camOnBtn = findButtonByLabels(['Turn On Camera']);
+    const rtcPanel = document.querySelector('[class*="rtcConnectionStatus"], [aria-label*="Voice Connected"], [class*="connection_"] a[href*="/channels/"]');
+    const streaming = isStreamLive() || Boolean(stopStreamBtn);
+    const inVoice = Boolean(disconnectBtn || rtcPanel || camOnBtn || camOffBtn || streaming);
     const loggedIn = Boolean(muteBtn || deafenBtn || document.querySelector('[aria-label="User Settings"]'));
 
     let channelName = '';
@@ -310,7 +313,6 @@ const MAIN_WORLD_HOOK = `
 
     const muted = Boolean(muteBtn && muteBtn.getAttribute('aria-checked') === 'true');
     const deafened = Boolean(deafenBtn && deafenBtn.getAttribute('aria-checked') === 'true');
-    const streaming = isStreamLive() || Boolean(stopStreamBtn);
     const cameraOn = Boolean(camOffBtn);
     const activeCameras = document.querySelectorAll('video').length;
 
@@ -340,6 +342,108 @@ const MAIN_WORLD_HOOK = `
   }
 
   window.__sdDiscordActions = {
+    listGuilds: () => {
+      try {
+        const items = Array.from(document.querySelectorAll('[data-list-item-id^="guildsnav___"]'));
+        const guilds = [];
+        const seen = new Set();
+        for (const el of items) {
+          const rawId = (el.getAttribute('data-list-item-id') || '').replace('guildsnav___', '');
+          if (!/^\d+$/.test(rawId) || seen.has(rawId)) continue;
+          seen.add(rawId);
+          const rawName = el.getAttribute('data-dnd-name')
+            || el.getAttribute('aria-label')
+            || (el.querySelector('img') && el.querySelector('img').getAttribute('alt'))
+            || (el.textContent || '').trim()
+            || `Server ${rawId.slice(-4)}`;
+          const name = rawName.replace(/,\s*\d+\s+unread.*$/i, '').replace(/,\s*\d+\s+mention.*$/i, '').trim();
+          const img = el.querySelector('img');
+          const icon = img ? (img.getAttribute('src') || '') : '';
+          guilds.push({ id: rawId, name, icon });
+        }
+        return { ok: true, guilds };
+      } catch (e) {
+        return { ok: false, guilds: [], message: e.message };
+      }
+    },
+    listVoiceChannels: async (guildId) => {
+      try {
+        const gid = String(guildId || '').trim();
+        if (!/^\d+$/.test(gid)) return { ok: false, channels: [], message: 'Invalid server ID' };
+        const guildEl = document.querySelector(\`[data-list-item-id="guildsnav___\${gid}"]\`);
+        if (guildEl) {
+          guildEl.click();
+          await new Promise(r => setTimeout(r, 550));
+        }
+        const items = Array.from(document.querySelectorAll('[data-list-item-id^="channels___"]'));
+        const channels = [];
+        const seen = new Set();
+        for (const el of items) {
+          const cid = (el.getAttribute('data-list-item-id') || '').replace('channels___', '');
+          if (!/^\d+$/.test(cid) || seen.has(cid)) continue;
+          const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+          const parentAria = (el.parentElement && el.parentElement.getAttribute('aria-label') || '').toLowerCase();
+          const isVoice = aria.includes('voice channel')
+            || parentAria.includes('voice channel')
+            || aria.includes('stage channel')
+            || Boolean(el.querySelector('[class*="icon_"] path[d*="M11.383"]'))
+            || Boolean(el.closest('[class*="modeConnected"]'));
+          if (!isVoice) continue;
+          seen.add(cid);
+          let name = (el.querySelector('[class*="name_"], [class*="channelName_"]')?.textContent || '').trim();
+          if (!name) {
+            name = (el.getAttribute('aria-label') || el.textContent || '')
+              .replace(/\s*\(voice channel\).*$/i, '')
+              .replace(/\s*\(stage channel\).*$/i, '')
+              .trim();
+          }
+          channels.push({ id: cid, guildId: gid, name: name || \`Voice \${cid.slice(-4)}\` });
+        }
+        return { ok: true, guildId: gid, channels };
+      } catch (e) {
+        return { ok: false, channels: [], message: e.message };
+      }
+    },
+    connectChannel: async (opts) => {
+      try {
+        const gid = String((opts && opts.guildId) || '').trim();
+        const cid = String((opts && opts.channelId) || '').trim();
+        const autoStream = Boolean(opts && opts.autoStream);
+        if (!/^\d+$/.test(gid) || !/^\d+$/.test(cid)) {
+          return { ok: false, message: 'Select a server and voice channel first.' };
+        }
+        const guildEl = document.querySelector(\`[data-list-item-id="guildsnav___\${gid}"]\`);
+        if (guildEl) {
+          guildEl.click();
+          await new Promise(r => setTimeout(r, 450));
+        }
+        const chEl = document.querySelector(\`[data-list-item-id="channels___\${cid}"]\`)
+          || document.querySelector(\`a[href="/channels/\${gid}/\${cid}"]\`);
+        if (!chEl) {
+          return { ok: false, message: 'Could not find that voice channel. Try refreshing channels.' };
+        }
+        chEl.click();
+        setTimeout(reportNow, 600);
+
+        if (autoStream) {
+          // Wait up to 8 seconds for voice connection, then trigger Go Live automatically
+          for (let i = 0; i < 16; i++) {
+            await new Promise(r => setTimeout(r, 500));
+            const st = readStatus();
+            if (st.inVoice) {
+              if (!st.streaming) {
+                window.__sdDiscordActions.goLive();
+              }
+              break;
+            }
+          }
+        }
+        setTimeout(reportNow, 1200);
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, message: e.message };
+      }
+    },
     listDevices: async () => {
       try {
         const all = await navigator.mediaDevices.enumerateDevices();
