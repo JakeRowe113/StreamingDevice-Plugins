@@ -267,11 +267,19 @@
         } else {
           parts.push('Connected to Voice');
         }
+        if (st.activeCameras > 0) {
+          parts.push(`${st.activeCameras} remote camera${st.activeCameras === 1 ? '' : 's'}`);
+        }
         sub.textContent = parts.join(' • ');
       }
       if (streamBtn) {
         streamBtn.textContent = st.streaming ? '■ Stop Stream' : '▶ Start Stream';
         streamBtn.className = st.streaming ? 'btn active-red' : 'btn active-blue';
+      }
+      const popupBtn = document.getElementById('btn-live-popup');
+      if (popupBtn) {
+        popupBtn.textContent = st.flyoutExpanded ? 'Minimize Popup' : (st.activeCameras > 0 ? `Show Cameras (${st.activeCameras})` : 'Open Camera Popup');
+        popupBtn.classList.toggle('active-blue', Boolean(st.flyoutExpanded));
       }
       const muteBtn = document.getElementById('btn-live-mute');
       const camBtn = document.getElementById('btn-live-cam');
@@ -290,6 +298,10 @@
     const chkEcho = document.getElementById('chk-echofree');
     if (chkAudio) chkAudio.checked = Boolean(cfg.includeAudio);
     if (chkEcho) chkEcho.checked = Boolean(cfg.echoFree);
+    const popSize = st.popupSize || cfg.popupSize || 'md';
+    document.getElementById('pop-sm')?.classList.toggle('active', popSize === 'sm');
+    document.getElementById('pop-md')?.classList.toggle('active', popSize === 'md');
+    document.getElementById('pop-lg')?.classList.toggle('active', popSize === 'lg');
   }
 
   window.returnHome = async function () {
@@ -311,6 +323,12 @@
   window.toggleMute = async function () { await ipcRenderer.invoke('discord-stream-toggle-mute').catch(() => {}); };
   window.toggleCamera = async function () { await ipcRenderer.invoke('discord-stream-toggle-camera').catch(() => {}); };
   window.toggleDeafen = async function () { await ipcRenderer.invoke('discord-stream-toggle-deafen').catch(() => {}); };
+  window.togglePopup = async function () { await ipcRenderer.invoke('discord-stream-toggle-flyout').catch(() => {}); };
+  window.setPopupSize = (popupSize) => ipcRenderer.invoke('discord-stream-set-options', { popupSize }).catch(() => {});
+  window.resetPopupPosition = async function () {
+    await ipcRenderer.invoke('discord-stream-reset-popup-pos').catch(() => {});
+    showToast('Popup position reset to top-right');
+  };
   window.disconnectVc = async function () {
     await ipcRenderer.invoke('discord-stream-disconnect').catch(() => {});
     showToast('Left Voice Channel');

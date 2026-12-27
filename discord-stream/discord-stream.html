@@ -572,6 +572,7 @@
                 <button class="btn blurple" onclick="returnHome()">Go Home (Keep Live in Background)</button>
                 <div class="live-controls">
                     <button class="btn" id="btn-live-stream" onclick="toggleGoLive()">Stop Stream</button>
+                    <button class="btn" id="btn-live-popup" onclick="togglePopup()">Show Cameras</button>
                     <button class="btn" id="btn-live-mute" onclick="toggleMute()">Mute</button>
                     <button class="btn" id="btn-live-cam" onclick="toggleCamera()">Camera Off</button>
                     <button class="btn" id="btn-live-deafen" onclick="toggleDeafen()">Deafen</button>
@@ -620,6 +621,18 @@
                 <span>Echo-Free TV Audio</span>
                 <input type="checkbox" id="chk-echofree" checked onchange="setEchoFree(this.checked)" style="width: 18px; height: 18px; accent-color: var(--blurple);">
             </label>
+            <div class="s-row">
+                <span>Camera Popup Size</span>
+                <div class="seg">
+                    <button id="pop-sm" onclick="setPopupSize('sm')">Small</button>
+                    <button id="pop-md" class="active" onclick="setPopupSize('md')">Medium</button>
+                    <button id="pop-lg" onclick="setPopupSize('lg')">Large</button>
+                </div>
+            </div>
+            <div class="s-row">
+                <span>Camera Popup Position</span>
+                <button class="btn" style="padding: 6px 12px; font-size: 0.78rem;" onclick="resetPopupPosition()">Reset to Top-Right</button>
+            </div>
 
             <div style="border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 8px;">
                 <div class="s-row">
