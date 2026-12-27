@@ -90,6 +90,19 @@
       "capabilities": ["discord-stream", "home-banner"],
       "tags": ["Discord", "Voice Channel", "Screen Share", "Go Live", "System Audio", "Home Banner"],
       "type": "page"
+    },
+    {
+      "id": "discord-desktop",
+      "name": "Discord Desktop",
+      "category": "Social & Sync",
+      "version": "1.0.0",
+      "author": "Rowe Network",
+      "description": "Run the native Linux Discord desktop client (Vesktop) with built-in PipeWire Venmic system audio sharing, hardware video, seamless TV/Discord switching, and automatic Openbox-safe floating Call Popout management.",
+      "svgIcon": "discord",
+      "brand": "#4752C4",
+      "capabilities": ["discord-desktop", "home-banner"],
+      "tags": ["Discord", "Desktop App", "Vesktop", "PipeWire Audio", "Call Popout", "Home Banner"],
+      "type": "page"
     }
   ]
 }
