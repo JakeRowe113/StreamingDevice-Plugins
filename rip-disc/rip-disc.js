@@ -1572,6 +1572,7 @@
     function applyBackgroundRipState(st) {
         if (!st) return;
         const wasActive = Boolean(activeJob);
+        const wasInQueueWizard = Boolean(queueMode);
         activeJob = st.active ? { background: true } : null;
         currentDiscEjected = Boolean(st.active && st.discEjected);
         currentQueuedJob = st.queuedJob || null;
@@ -1606,7 +1607,14 @@
                 window.goStep('step-ripping');
             }
         } else if (st.done) {
-            if (wasActive || currentStep === 'step-ripping' || currentStep === 'step-mode') {
+            if (wasInQueueWizard) {
+                // Do not interrupt the user while they are configuring the next disc.
+                // Seamlessly switch to normal start mode and notify with a non-intrusive toast.
+                updateStartButtonState();
+                showToast(st.success
+                    ? `✓ ${st.doneTitle || 'Previous rip finished'} — finish setup to start this disc`
+                    : `! ${st.doneTitle || 'Previous rip stopped'}`);
+            } else if (wasActive || currentStep === 'step-ripping' || currentStep === 'step-mode') {
                 showDoneScreen(Boolean(st.success), st.doneTitle || 'Finished', st.doneSub || '');
             }
             refreshDriveAndSpace();
