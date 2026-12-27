@@ -2,13 +2,13 @@
   "id": "discord-stream",
   "name": "Discord Stream",
   "category": "Social & Sync",
-  "version": "2.2.0",
+  "version": "3.0.0",
   "author": "Rowe Network",
-  "description": "Sign in to Discord, join any Voice Channel, talk with USB mic & camera, stream the entire StreamingDevice interface + echo-free TV system audio, and pop open a floating Call & Cameras flyout over any app.",
+  "description": "Launches the native Linux Discord desktop client (Vesktop via Flatpak, installed only with this plugin) for rock-solid PipeWire screen + system audio sharing, USB mic & camera support, draggable Popout cameras, and a floating TV switcher pill.",
   "svgIcon": "discord",
   "brand": "#5865F2",
   "capabilities": ["discord-stream", "home-banner"],
-  "tags": ["Discord", "Voice Channel", "Screen Share", "Go Live", "System Audio", "Home Banner"],
+  "tags": ["Discord", "Vesktop", "Voice Channel", "Screen Share", "PipeWire Audio", "Home Banner"],
   "type": "page",
   "entryPage": "discord-stream.html",
   "mainModule": "backend.js",
@@ -18,10 +18,17 @@
     "discord-stream.js",
     "discord-flyout.html",
     "backend.js",
-    "audio-bridge.js",
-    "discord-preload.js",
     "banner.js"
   ],
+  "flatpak": {
+    "appId": "dev.vencord.Vesktop",
+    "overrides": [
+      "--socket=x11",
+      "--socket=pulseaudio",
+      "--filesystem=xdg-run/pipewire-0",
+      "--device=all"
+    ]
+  },
   "homeApp": {
     "id": "plugin_discord_stream",
     "name": "Discord Stream",

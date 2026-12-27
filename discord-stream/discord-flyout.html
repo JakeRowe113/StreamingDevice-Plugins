@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Discord Call Flyout</title>
+    <title>Discord Switcher</title>
     <style>
         * { box-sizing: border-box; }
         html, body {
@@ -23,40 +23,18 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 8px;
-            padding: 6px 10px;
-            border-radius: 14px;
-            background: rgba(16, 17, 25, 0.94);
-            border: 1px solid rgba(88, 101, 242, 0.45);
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-        }
-
-        .collapsed-view {
-            width: 100%;
-            height: 100%;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            cursor: pointer;
-        }
-
-        .expanded-view {
-            width: 100%;
-            height: 100%;
-            display: none;
-            align-items: center;
-            justify-content: space-between;
             gap: 6px;
+            padding: 5px 8px 5px 10px;
+            border-radius: 14px;
+            background: rgba(15, 16, 24, 0.94);
+            border: 1px solid rgba(88, 101, 242, 0.5);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
         }
 
-        body.expanded .collapsed-view { display: none; }
-        body.expanded .expanded-view { display: flex; }
-
-        .left-meta {
+        .drag-handle {
             display: flex;
             align-items: center;
-            gap: 8px;
+            gap: 7px;
             min-width: 0;
             flex: 1;
             -webkit-app-region: drag;
@@ -64,181 +42,88 @@
         }
 
         .dot {
-            width: 9px;
-            height: 9px;
+            width: 8px;
+            height: 8px;
             border-radius: 50%;
-            background: #4ade80;
-            box-shadow: 0 0 8px rgba(74, 222, 128, 0.75);
+            background: #5865F2;
+            box-shadow: 0 0 8px rgba(88, 101, 242, 0.9);
             flex-shrink: 0;
         }
 
-        .dot.live {
-            background: #ef4444;
-            box-shadow: 0 0 10px rgba(239, 68, 68, 0.85);
-            animation: pulse 1.5s ease-in-out infinite;
-        }
-
-        @keyframes pulse {
-            0%, 100% { transform: scale(1); opacity: 1; }
-            50% { transform: scale(1.25); opacity: 0.6; }
-        }
-
-        .ch-name {
-            font-size: 0.82rem;
-            font-weight: 650;
+        .label {
+            font-size: 0.78rem;
+            font-weight: 700;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
 
-        .expand-tag {
-            font-size: 0.7rem;
-            font-weight: 700;
-            color: #a5b4fc;
-            background: rgba(88, 101, 242, 0.22);
-            border-radius: 999px;
-            padding: 3px 8px;
-            flex-shrink: 0;
-            -webkit-app-region: no-drag;
-            cursor: pointer;
-        }
-
-        .controls {
+        .actions {
             display: flex;
             align-items: center;
-            gap: 4px;
+            gap: 5px;
             flex-shrink: 0;
             -webkit-app-region: no-drag;
         }
 
-        .ico-btn {
-            width: 34px;
-            height: 34px;
-            border-radius: 9px;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            background: rgba(255, 255, 255, 0.06);
-            color: #e4e4e7;
+        .btn {
+            height: 28px;
+            padding: 0 10px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            background: rgba(88, 101, 242, 0.25);
+            color: #e0e7ff;
+            font-size: 0.74rem;
+            font-weight: 700;
+            cursor: pointer;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            cursor: pointer;
-            transition: background 0.14s ease, border-color 0.14s ease;
         }
+        .btn:hover { background: rgba(88, 101, 242, 0.42); color: #fff; }
 
-        .ico-btn:hover {
-            background: rgba(255, 255, 255, 0.16);
-            border-color: rgba(255, 255, 255, 0.24);
-        }
-
-        .ico-btn.active-on {
-            background: rgba(88, 101, 242, 0.32);
-            border-color: rgba(88, 101, 242, 0.7);
-            color: #fff;
-        }
-
-        .ico-btn.active-red {
-            background: rgba(239, 68, 68, 0.22);
-            border-color: rgba(239, 68, 68, 0.55);
+        .btn.quit {
+            width: 28px;
+            padding: 0;
+            background: rgba(239, 68, 68, 0.2);
+            border-color: rgba(239, 68, 68, 0.48);
             color: #fca5a5;
         }
-
-        .ico-btn svg {
-            width: 16px;
-            height: 16px;
-            stroke: currentColor;
-            fill: none;
-            stroke-width: 2;
-            stroke-linecap: round;
-            stroke-linejoin: round;
-        }
+        .btn.quit:hover { background: rgba(239, 68, 68, 0.36); color: #fff; }
     </style>
 </head>
 <body>
     <div class="pill">
-        <!-- COLLAPSED PILL -->
-        <div class="collapsed-view">
-            <div class="left-meta" onclick="toggleExpand(true)" title="Click to show Discord Call &amp; Cameras">
-                <span class="dot" id="col-dot"></span>
-                <span class="ch-name" id="col-label">Discord VC</span>
-            </div>
-            <div style="display: flex; align-items: center; gap: 5px; flex-shrink: 0;">
-                <span class="expand-tag" id="col-tag" onclick="toggleExpand(true)">Call ▾</span>
-                <button class="ico-btn active-red" style="width: 26px; height: 26px; border-radius: 7px;" title="Leave Voice Channel" onclick="act('discord-stream-disconnect')">
-                    <svg viewBox="0 0 24 24" style="width: 13px; height: 13px;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                </button>
-            </div>
+        <div class="drag-handle" title="Drag to move">
+            <span class="dot"></span>
+            <span class="label">Discord</span>
         </div>
-
-        <!-- EXPANDED HEADER BAR (LIVE CAMERA GRID DOCKED DIRECTLY BELOW) -->
-        <div class="expanded-view">
-            <div class="left-meta">
-                <span class="dot" id="exp-dot"></span>
-                <span class="ch-name" id="exp-label">Discord VC</span>
-            </div>
-            <div class="controls">
-                <button class="ico-btn" id="btn-mute" title="Mute / Unmute Mic" onclick="act('discord-stream-toggle-mute')">
-                    <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line></svg>
-                </button>
-                <button class="ico-btn" id="btn-cam" title="Toggle USB Camera" onclick="act('discord-stream-toggle-camera')">
-                    <svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2"></rect></svg>
-                </button>
-                <button class="ico-btn" id="btn-deafen" title="Deafen / Undeafen" onclick="act('discord-stream-toggle-deafen')">
-                    <svg viewBox="0 0 24 24"><path d="M3 18v-6a9 9 0 0 1 18 0v6"></path><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path></svg>
-                </button>
-                <button class="ico-btn" id="btn-stream" title="Start / Stop Screen Share" onclick="toggleStream()">
-                    <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
-                </button>
-                <button class="ico-btn" title="Open Full Discord" onclick="act('discord-stream-open-page')">
-                    <svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
-                </button>
-                <button class="ico-btn active-red" title="Disconnect VC" onclick="act('discord-stream-disconnect')">
-                    <svg viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"></path><line x1="23" y1="1" x2="1" y2="23"></line></svg>
-                </button>
-                <button class="ico-btn" title="Hide Cameras" onclick="toggleExpand(false)">
-                    <svg viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"></polyline></svg>
-                </button>
-            </div>
+        <div class="actions">
+            <button class="btn" id="btn-switch" onclick="toggleFocus()">Back to TV</button>
+            <button class="btn quit" title="Quit Discord" onclick="quitDiscord()">✕</button>
         </div>
     </div>
 
     <script>
         const { ipcRenderer } = require('electron');
-        let st = null;
 
-        function render(state) {
-            if (!state) return;
-            st = state;
-            document.body.classList.toggle('expanded', Boolean(state.flyoutExpanded));
-
-            const label = state.channelName ? `#${state.channelName}` : 'Discord VC';
-            document.getElementById('col-label').textContent = label;
-            document.getElementById('exp-label').textContent = label;
-            document.getElementById('col-dot').className = state.streaming ? 'dot live' : 'dot';
-            document.getElementById('exp-dot').className = state.streaming ? 'dot live' : 'dot';
-            document.getElementById('col-tag').textContent = state.activeCameras > 0
-                ? `${state.activeCameras} Cam${state.activeCameras === 1 ? '' : 's'} ▾`
-                : 'Call ▾';
-
-            document.getElementById('btn-mute').classList.toggle('active-red', Boolean(state.muted));
-            document.getElementById('btn-deafen').classList.toggle('active-red', Boolean(state.deafened));
-            document.getElementById('btn-cam').classList.toggle('active-on', Boolean(state.cameraOn));
-            document.getElementById('btn-stream').classList.toggle('active-on', Boolean(state.streaming));
+        function render(st) {
+            if (!st) return;
+            const btn = document.getElementById('btn-switch');
+            if (btn) {
+                btn.textContent = st.focusedOnDiscord ? 'Back to TV' : 'Open Discord';
+            }
         }
 
-        function toggleExpand(val) {
-            ipcRenderer.invoke('discord-stream-toggle-flyout', val).catch(() => {});
+        function toggleFocus() {
+            ipcRenderer.invoke('discord-stream-toggle-focus').catch(() => {});
         }
 
-        function act(channel) {
-            ipcRenderer.invoke(channel).catch(() => {});
+        function quitDiscord() {
+            ipcRenderer.invoke('discord-stream-quit').catch(() => {});
         }
 
-        function toggleStream() {
-            const ch = (st && st.streaming) ? 'discord-stream-stop-stream' : 'discord-stream-go-live';
-            ipcRenderer.invoke(ch).catch(() => {});
-        }
-
-        ipcRenderer.on('discord-stream-state', (_e, state) => render(state));
+        ipcRenderer.on('discord-stream-state', (_e, st) => render(st));
         ipcRenderer.invoke('discord-stream-get-state').then(render).catch(() => {});
     </script>
 </body>
