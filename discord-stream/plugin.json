@@ -1,0 +1,31 @@
+{
+  "id": "discord-stream",
+  "name": "Discord Stream",
+  "category": "Social & Sync",
+  "version": "1.1.0",
+  "author": "Rowe Network",
+  "description": "Sign in to Discord, join any Voice Channel, talk with USB mic & camera, stream the entire StreamingDevice interface + echo-free TV system audio, and pop open a floating Call & Cameras flyout over any app.",
+  "svgIcon": "discord",
+  "brand": "#5865F2",
+  "capabilities": ["discord-stream", "home-banner"],
+  "tags": ["Discord", "Voice Channel", "Screen Share", "Go Live", "System Audio", "Home Banner"],
+  "type": "page",
+  "entryPage": "discord-stream.html",
+  "mainModule": "backend.js",
+  "bannerProvider": "banner.js",
+  "files": [
+    "discord-stream.html",
+    "discord-stream.js",
+    "discord-flyout.html",
+    "backend.js",
+    "audio-bridge.js",
+    "discord-preload.js",
+    "banner.js"
+  ],
+  "homeApp": {
+    "id": "plugin_discord_stream",
+    "name": "Discord Stream",
+    "brand": "#5865F2",
+    "svgIcon": "discord"
+  }
+}
