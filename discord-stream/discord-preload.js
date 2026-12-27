@@ -122,8 +122,26 @@ const MAIN_WORLD_HOOK = `
 
   const localCameraTrackIds = new Set();
   const discordPCs = new Set();
-  // trackId -> { track, pc, active, muteTimer, stream, name, avatar }
+  // trackId -> { track, pc, active, muteTimer, stream, name, avatar, userId }
   const remoteVideoTracks = new Map();
+
+  // Voice Gateway WebSocket + SDP ground-truth participant tracking (100% DOM-independent!)
+  let selfUserId = '';
+  const voiceUserIds = new Set();         // userId strings currently in the voice call
+  const voiceSpeakingMap = new Map();     // userId -> boolean (from Voice Gateway op:5)
+  const voiceVideoUsers = new Set();      // userId strings currently sending video (op:12)
+  const ssrcToUserId = new Map();         // video ssrc string -> userId
+  const trackIdToUserId = new Map();      // remote trackId / streamId -> userId (from SDP)
+  const userDirectory = new Map();        // userId -> { name, avatar }
+  let lastSentMetaSig = '';
+  let quickStatusTimer = null;
+  function scheduleQuickStatus() {
+    if (quickStatusTimer) return;
+    quickStatusTimer = setTimeout(() => {
+      quickStatusTimer = null;
+      reportNow();
+    }, 80);
+  }
 
   // Track EVERY audio element (including detached new Audio()) & AudioContext for echo-free routing
   const trackedMediaEls = new Set();
@@ -431,29 +449,253 @@ const MAIN_WORLD_HOOK = `
   }
 
   // =========================================================================
-  // 4. BEST-EFFORT PARTICIPANT NAME & AVATAR EXTRACTION (RESILIENT)
+  // 4. VOICE GATEWAY WEBSOCKET + SDP PARTICIPANT TRACKING & ROBUST DOM LOOKUP
   // =========================================================================
+  function extractUserIdFromUrl(url) {
+    const m = String(url || '').match(/\\/(?:avatars|users)\\/(\\d{17,20})\\//);
+    return m ? m[1] : '';
+  }
+
+  function cleanDiscordName(raw) {
+    let s = String(raw || '').trim();
+    if (!s) return '';
+    s = s
+      .replace(/['\\u2019]s\\s+(video|camera|stream|screen)\\b.*$/i, '')
+      .replace(/\\s*\\((video|camera|stream|voice|live|voice channel|stage channel)\\).*$/i, '')
+      .replace(/,\\s*(speaking|muted|deafened|camera|video|live|streaming|server muted|server deafened|suppressed|requested to speak).*$/i, '')
+      .replace(/^watch\\s+/i, '')
+      .trim();
+    if (!s || s.length > 42) return '';
+    if (/^(live|hd|sd|fps|1080p|720p|480p|30\\s*fps|60\\s*fps|mute|unmute|deafen|undeafen|disconnect|leave|leave voice|video|camera|stream|screen|pop out|full screen|exit full screen|more options|settings|user settings|watch stream|join stream|stop streaming|share your screen|turn on camera|turn off camera|soundboard|activities|show chat|hide chat|grid|focus|members|show members|hide members|noise suppression|online|idle|do not disturb|invisible|offline|voice connected|rtc connected)$/i.test(s)) {
+      return '';
+    }
+    return s;
+  }
+
+  function rememberUser(userId, name, avatar) {
+    if (!userId) return;
+    const prev = userDirectory.get(userId) || { name: '', avatar: '' };
+    const clean = cleanDiscordName(name);
+    userDirectory.set(userId, {
+      name: clean || prev.name,
+      avatar: avatar || prev.avatar
+    });
+  }
+
+  // Passive observer on Discord Voice WebSocket (*.discord.media) — never blocks or mutates frames!
+  try {
+    const OrigWebSocket = window.WebSocket;
+    if (typeof OrigWebSocket === 'function' && !OrigWebSocket.__sdWrapped) {
+      function WrappedWebSocket(url, protocols) {
+        const ws = protocols !== undefined ? new OrigWebSocket(url, protocols) : new OrigWebSocket(url);
+        const urlStr = String(url || '');
+        if (/\\.discord\\.media/i.test(urlStr)) {
+          // Capture selfUserId from outgoing op:0 IDENTIFY
+          const origSend = ws.send.bind(ws);
+          ws.send = function (data) {
+            try {
+              if (typeof data === 'string' && data.startsWith('{')) {
+                const parsed = JSON.parse(data);
+                if (parsed && parsed.op === 0 && parsed.d && parsed.d.user_id) {
+                  selfUserId = String(parsed.d.user_id);
+                }
+              }
+            } catch (e) {}
+            return origSend(data);
+          };
+
+          ws.addEventListener('message', (ev) => {
+            if (!ev || typeof ev.data !== 'string' || !ev.data.startsWith('{')) return;
+            try {
+              const msg = JSON.parse(ev.data);
+              if (!msg || typeof msg.op !== 'number') return;
+              const d = msg.d || {};
+              if (msg.op === 2) {
+                // Voice READY: fresh voice session
+                voiceUserIds.clear();
+                voiceSpeakingMap.clear();
+                voiceVideoUsers.clear();
+                ssrcToUserId.clear();
+              } else if ((msg.op === 11 || msg.op === 18 || msg.op === 20) && Array.isArray(d.user_ids)) {
+                // CLIENTS_CONNECT
+                for (const uid of d.user_ids) {
+                  if (uid) voiceUserIds.add(String(uid));
+                }
+                scheduleQuickStatus();
+              } else if (msg.op === 13 && d.user_id) {
+                // CLIENT_DISCONNECT
+                const uid = String(d.user_id);
+                voiceUserIds.delete(uid);
+                voiceSpeakingMap.delete(uid);
+                voiceVideoUsers.delete(uid);
+                scheduleQuickStatus();
+              } else if (msg.op === 5 && d.user_id) {
+                // SPEAKING
+                const uid = String(d.user_id);
+                voiceUserIds.add(uid);
+                voiceSpeakingMap.set(uid, Boolean(d.speaking));
+                if (d.ssrc) ssrcToUserId.set(String(d.ssrc), uid);
+                scheduleQuickStatus();
+              } else if (msg.op === 12 && d.user_id) {
+                // VIDEO (camera / stream SSRCs)
+                const uid = String(d.user_id);
+                voiceUserIds.add(uid);
+                let hasVid = false;
+                if (d.video_ssrc && Number(d.video_ssrc) > 0) {
+                  ssrcToUserId.set(String(d.video_ssrc), uid);
+                  hasVid = true;
+                }
+                if (Array.isArray(d.streams)) {
+                  for (const s of d.streams) {
+                    if (s && s.ssrc && Number(s.ssrc) > 0) {
+                      ssrcToUserId.set(String(s.ssrc), uid);
+                      if (s.active !== false) hasVid = true;
+                    }
+                    if (s && s.rtx_ssrc && Number(s.rtx_ssrc) > 0) {
+                      ssrcToUserId.set(String(s.rtx_ssrc), uid);
+                    }
+                  }
+                }
+                if (hasVid) voiceVideoUsers.add(uid);
+                else voiceVideoUsers.delete(uid);
+              }
+            } catch (e) {}
+          });
+
+          ws.addEventListener('close', () => {
+            voiceUserIds.clear();
+            voiceSpeakingMap.clear();
+            voiceVideoUsers.clear();
+            ssrcToUserId.clear();
+          });
+        }
+        return ws;
+      }
+      WrappedWebSocket.prototype = OrigWebSocket.prototype;
+      Object.setPrototypeOf(WrappedWebSocket, OrigWebSocket);
+      WrappedWebSocket.CONNECTING = OrigWebSocket.CONNECTING;
+      WrappedWebSocket.OPEN = OrigWebSocket.OPEN;
+      WrappedWebSocket.CLOSING = OrigWebSocket.CLOSING;
+      WrappedWebSocket.CLOSED = OrigWebSocket.CLOSED;
+      WrappedWebSocket.__sdWrapped = true;
+      window.WebSocket = WrappedWebSocket;
+    }
+  } catch (e) {}
+
+  function parseSdpTrackOwners(sdp) {
+    if (!sdp || typeof sdp !== 'string') return;
+    try {
+      const lines = sdp.split(/\\r?\\n/);
+      let currentMsidUser = '';
+      for (const line of lines) {
+        // Check a=msid:<streamId> <trackId> (Discord often encodes userId in streamId/trackId)
+        let m = line.match(/^a=msid:(\\S+)\\s+(\\S+)/);
+        if (m) {
+          const streamId = m[1];
+          const trackId = m[2];
+          const uidMatch = streamId.match(/(\\d{17,20})/) || trackId.match(/(\\d{17,20})/);
+          if (uidMatch) {
+            currentMsidUser = uidMatch[1];
+            trackIdToUserId.set(trackId, currentMsidUser);
+            trackIdToUserId.set(streamId, currentMsidUser);
+          } else {
+            currentMsidUser = '';
+          }
+          continue;
+        }
+        // Check a=ssrc:<ssrc> msid:<streamId> <trackId>
+        m = line.match(/^a=ssrc:(\\d+)\\s+msid:(\\S+)\\s+(\\S+)/);
+        if (m) {
+          const ssrc = m[1];
+          const streamId = m[2];
+          const trackId = m[3];
+          const uid = ssrcToUserId.get(ssrc)
+            || (streamId.match(/(\\d{17,20})/) && streamId.match(/(\\d{17,20})/)[1])
+            || (trackId.match(/(\\d{17,20})/) && trackId.match(/(\\d{17,20})/)[1])
+            || currentMsidUser;
+          if (uid) {
+            trackIdToUserId.set(trackId, uid);
+            trackIdToUserId.set(streamId, uid);
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  function isRealAvatarUrl(src) {
+    if (!src) return false;
+    const s = String(src);
+    if (/avatar-decoration|badge-icons|emojis\\/|stickers\\/|role-icons/i.test(s)) return false;
+    return /discordapp\\.(com|net)\\/(avatars|embed\\/avatars|guilds\\/\\d+\\/users\\/\\d+\\/avatars)/i.test(s)
+      || /discord\\.com\\/assets\\/[a-f0-9]+\\.(png|webp|svg)/i.test(s);
+  }
+
   function extractAvatarUrl(container) {
     if (!container) return '';
     try {
       const imgs = container.querySelectorAll('img[src]');
       for (const img of imgs) {
         const src = img.getAttribute('src') || '';
-        if (/discordapp\\.com\\/(avatars|embed\\/avatars|guilds\\/\\d+\\/users\\/\\d+\\/avatars)/i.test(src)) {
-          return src;
-        }
+        if (isRealAvatarUrl(src)) return src;
       }
-      const bgEls = container.querySelectorAll('[style*="discordapp.com"]');
-      for (const el of bgEls) {
+      const styled = container.querySelectorAll('[style*="url("]');
+      for (const el of styled) {
         const bg = (el.style && el.style.backgroundImage) || el.getAttribute('style') || '';
-        const m = bg.match(/url\\(["']?(https?:\\/\\/[^"')]+discordapp\\.com\\/[^"')]+)["']?\\)/i);
-        if (m && m[1]) return m[1];
+        const m = bg.match(/url\\(["']?(https?:\\/\\/[^"')]+)["']?\\)/i);
+        if (m && m[1] && isRealAvatarUrl(m[1])) return m[1];
       }
     } catch (e) {}
     return '';
   }
 
-  function guessNameForTrack(track) {
+  function extractNameFromTile(tile) {
+    if (!tile) return '';
+    try {
+      // 1. Dedicated overlay/username selectors first
+      const named = tile.querySelectorAll('[class*="overlayTitle" i], [class*="tileTitle" i], [class*="username" i], [class*="nameTag" i], [class*="name_" i]');
+      for (const n of named) {
+        if (n.closest('button[aria-label], [role="tooltip"]')) continue;
+        const clean = cleanDiscordName(n.textContent || '');
+        if (clean) return clean;
+      }
+
+      // 2. Semantic aria-label / data-dnd-name on tile or children
+      const ariaCandidates = [tile.getAttribute('aria-label'), tile.getAttribute('data-dnd-name')];
+      for (const child of tile.querySelectorAll('[aria-label], [data-dnd-name], img[alt]')) {
+        if (child.tagName === 'BUTTON' || child.getAttribute('role') === 'button') {
+          const al = child.getAttribute('aria-label') || '';
+          if (/video|camera|stream/i.test(al)) ariaCandidates.push(al);
+        } else {
+          ariaCandidates.push(child.getAttribute('aria-label'), child.getAttribute('data-dnd-name'), child.getAttribute('alt'));
+        }
+      }
+      for (const raw of ariaCandidates) {
+        const clean = cleanDiscordName(raw);
+        if (clean) return clean;
+      }
+
+      // 3. Leaf text nodes inside tile (skipping buttons/tooltips)
+      for (const c of tile.querySelectorAll('span, div')) {
+        if (c.children.length > 0) continue;
+        if (c.closest('button, [role="button"], [role="tooltip"]')) continue;
+        const clean = cleanDiscordName(c.textContent || '');
+        if (clean) return clean;
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function guessOwnerForTrack(track, stream) {
+    // 1. Check SDP / Voice Gateway userId mapping first
+    const uidFromSdp = trackIdToUserId.get(track.id)
+      || (stream && trackIdToUserId.get(stream.id))
+      || '';
+    if (uidFromSdp) {
+      const dir = userDirectory.get(uidFromSdp);
+      if (dir && dir.name) return { name: dir.name, userId: uidFromSdp };
+    }
+
+    // 2. Walk up from the <video> element up to 14 levels to find the single-video participant tile
     try {
       const videos = document.querySelectorAll('video');
       for (const v of videos) {
@@ -462,25 +704,29 @@ const MAIN_WORLD_HOOK = `
         if (!src.getVideoTracks().some(t => t.id === track.id)) continue;
 
         let el = v.parentElement;
-        for (let depth = 0; depth < 6 && el; depth++, el = el.parentElement) {
+        let highestSingleTile = null;
+        for (let depth = 0; depth < 14 && el && el !== document.body; depth++, el = el.parentElement) {
           if (el.querySelectorAll('video').length > 1) break;
-          const aria = (el.getAttribute('aria-label') || '').trim();
-          if (aria && aria.length < 48 && !/video|camera|stream|fullscreen|pop out|mute|deafen|watch/i.test(aria)) {
-            return aria.replace(/,\\s*(speaking|muted|deafened|camera).*$/i, '').trim();
+          highestSingleTile = el;
+          const nm = extractNameFromTile(el);
+          if (nm) {
+            const av = extractAvatarUrl(el);
+            const uid = uidFromSdp || extractUserIdFromUrl(av);
+            if (uid) rememberUser(uid, nm, av);
+            return { name: nm, userId: uid };
           }
-          const candidates = el.querySelectorAll('span, div');
-          for (const c of candidates) {
-            if (c.children.length > 0) continue;
-            if (c.closest('button, [role="button"]')) continue;
-            const txt = (c.textContent || '').trim();
-            if (txt && txt.length >= 2 && txt.length <= 32 && !/^(LIVE|HD|SD|FPS|1080p|720p|480p|Watch Stream|Join Stream)$/i.test(txt)) {
-              return txt;
-            }
+        }
+        if (highestSingleTile) {
+          const av = extractAvatarUrl(highestSingleTile);
+          const uid = uidFromSdp || extractUserIdFromUrl(av);
+          if (uid && userDirectory.has(uid) && userDirectory.get(uid).name) {
+            return { name: userDirectory.get(uid).name, userId: uid };
           }
         }
       }
     } catch (e) {}
-    return '';
+
+    return { name: '', userId: uidFromSdp };
   }
 
   function detectSelfIdentity() {
@@ -490,24 +736,24 @@ const MAIN_WORLD_HOOK = `
       const settingsBtn = document.querySelector('button[aria-label="User Settings"], [role="button"][aria-label="User Settings"]');
       let el = settingsBtn ? settingsBtn.parentElement : null;
       for (let depth = 0; depth < 5 && el; depth++, el = el.parentElement) {
+        // Stop if we walked up past the account bar into the voice connection panel
+        if (el.querySelector('button[aria-label="Disconnect"], button[aria-label="Leave Voice"]')) break;
         const av = extractAvatarUrl(el);
         if (av) {
           selfAvatar = av;
-          const texts = [];
+          const uid = extractUserIdFromUrl(av);
+          if (uid && !selfUserId) selfUserId = uid;
           for (const n of el.querySelectorAll('div, span')) {
             if (n.children.length > 0) continue;
             if (n.closest('button[aria-label="Mute"], button[aria-label="Unmute"], button[aria-label="Deafen"], button[aria-label="Undeafen"], button[aria-label="User Settings"]')) continue;
-            const t = (n.textContent || '').trim();
-            if (t && t.length >= 1 && t.length <= 36 && !/^(Online|Idle|Do Not Disturb|Invisible|Offline)$/i.test(t)) {
-              texts.push(t);
-            }
+            const clean = cleanDiscordName(n.textContent || '');
+            if (clean) { selfName = clean; break; }
           }
-          if (texts.length > 0) selfName = texts[0];
           break;
         }
       }
     } catch (e) {}
-    return { selfName, selfAvatar };
+    return { selfName, selfAvatar, selfId: selfUserId };
   }
 
   function isElementSpeaking(container) {
@@ -533,54 +779,104 @@ const MAIN_WORLD_HOOK = `
     return false;
   }
 
-  function readVoiceParticipants(activeRemoteCams) {
-    const byKey = new Map(); // normalized key -> { id, name, avatar, hasCamera, speaking, muted, isSelf }
-    const { selfName, selfAvatar } = detectSelfIdentity();
+  function scanDomForUserDirectory() {
+    // Passively learn userId -> { name, avatar } from any visible avatar + adjacent name on the page
+    try {
+      const els = document.querySelectorAll('img[src*="/avatars/"], [style*="/avatars/"]');
+      for (const el of els) {
+        const src = el.tagName === 'IMG'
+          ? (el.getAttribute('src') || '')
+          : (((el.style && el.style.backgroundImage) || el.getAttribute('style') || '').match(/url\\(["']?(https?:\\/\\/[^"')]+)["']?\\)/i) || [])[1] || '';
+        const uid = extractUserIdFromUrl(src);
+        if (!uid) continue;
+        let p = el.parentElement;
+        for (let d = 0; d < 5 && p; d++, p = p.parentElement) {
+          const nm = extractNameFromTile(p);
+          if (nm) {
+            rememberUser(uid, nm, src);
+            break;
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  function readVoiceParticipants(activeRemoteCams, currentChannelName) {
+    scanDomForUserDirectory();
+    const byKey = new Map();
+    const { selfName, selfAvatar, selfId } = detectSelfIdentity();
     const selfNameLow = selfName.toLowerCase();
     const selfAvatarBase = selfAvatar ? selfAvatar.split('?')[0] : '';
+    const chNameLow = String(currentChannelName || '').trim().toLowerCase();
 
     const remoteCamNameSet = new Set(
       (activeRemoteCams || [])
         .map(r => String((r && r.name) || '').trim().toLowerCase())
         .filter(Boolean)
     );
+    const remoteCamUserIds = new Set(
+      (activeRemoteCams || [])
+        .map(r => String((r && r.userId) || '').trim())
+        .filter(Boolean)
+    );
 
     const mergeParticipant = (raw) => {
-      const name = String(raw.name || '').trim();
+      const name = cleanDiscordName(raw.name || '');
       const avatar = String(raw.avatar || '').trim();
-      if (!name && !avatar) return;
-      const key = (name || avatar.split('?')[0]).toLowerCase();
+      const userId = String(raw.userId || extractUserIdFromUrl(avatar) || '').trim();
+      if (!name && !avatar && !userId) return;
+      if (name && chNameLow && name.toLowerCase() === chNameLow && !avatar && !userId) return;
+
+      if (userId) rememberUser(userId, name, avatar);
+      const dirEntry = userId ? userDirectory.get(userId) : null;
+      const finalName = name || (dirEntry && dirEntry.name) || '';
+      const finalAvatar = avatar || (dirEntry && dirEntry.avatar) || '';
+
       const isSelf = Boolean(
-        (selfNameLow && name.toLowerCase() === selfNameLow)
-        || (selfAvatarBase && avatar && avatar.split('?')[0] === selfAvatarBase)
+        (selfId && userId && userId === selfId)
+        || (selfNameLow && finalName && finalName.toLowerCase() === selfNameLow)
+        || (selfAvatarBase && finalAvatar && finalAvatar.split('?')[0] === selfAvatarBase)
       );
 
-      let entry = byKey.get(key);
-      if (!entry && avatar) {
-        const avBase = avatar.split('?')[0];
+      // Find existing entry by userId, normalized name, or avatar URL
+      let entry = null;
+      if (userId) {
         for (const existing of byKey.values()) {
-          if (existing.avatar && existing.avatar.split('?')[0] === avBase) {
-            entry = existing;
-            break;
-          }
+          if (existing.userId && existing.userId === userId) { entry = existing; break; }
         }
       }
+      if (!entry && finalName) {
+        entry = byKey.get(finalName.toLowerCase()) || null;
+      }
+      if (!entry && finalAvatar) {
+        const avBase = finalAvatar.split('?')[0];
+        for (const existing of byKey.values()) {
+          if (existing.avatar && existing.avatar.split('?')[0] === avBase) { entry = existing; break; }
+        }
+      }
+
+      const gwSpeaking = userId ? Boolean(voiceSpeakingMap.get(userId)) : false;
+      const gwVideo = userId ? (voiceVideoUsers.has(userId) || remoteCamUserIds.has(userId)) : false;
+
       if (!entry) {
+        const key = (finalName || userId || finalAvatar.split('?')[0]).toLowerCase();
         entry = {
-          id: key,
-          name: name || 'Participant',
-          avatar: avatar || '',
-          hasCamera: Boolean(raw.hasCamera),
-          speaking: Boolean(raw.speaking),
+          id: userId || key,
+          userId,
+          name: finalName || 'In Voice',
+          avatar: finalAvatar,
+          hasCamera: Boolean(raw.hasCamera || gwVideo),
+          speaking: Boolean(raw.speaking || gwSpeaking),
           muted: Boolean(raw.muted),
           isSelf
         };
         byKey.set(key, entry);
       } else {
-        if (name && entry.name === 'Participant') entry.name = name;
-        if (avatar && !entry.avatar) entry.avatar = avatar;
-        if (raw.hasCamera) entry.hasCamera = true;
-        if (raw.speaking) entry.speaking = true;
+        if (userId && !entry.userId) { entry.userId = userId; entry.id = userId; }
+        if (finalName && (entry.name === 'In Voice' || entry.name === 'Participant')) entry.name = finalName;
+        if (finalAvatar && !entry.avatar) entry.avatar = finalAvatar;
+        if (raw.hasCamera || gwVideo) entry.hasCamera = true;
+        if (raw.speaking || gwSpeaking) entry.speaking = true;
         if (raw.muted) entry.muted = true;
         if (isSelf) entry.isSelf = true;
       }
@@ -590,88 +886,84 @@ const MAIN_WORLD_HOOK = `
     try {
       const m = (lastConnectedPath || '').match(/^\\/channels\\/(\\d+)\\/(\\d+)/);
       const cid = m ? m[2] : '';
-      let chItem = cid
+      const chItem = cid
         ? (document.querySelector('[data-list-item-id="channels___' + cid + '"]') || document.querySelector('a[href="' + lastConnectedPath + '"]'))
         : null;
       if (chItem) {
-        let wrapper = chItem.closest('li') || chItem.parentElement;
-        for (let up = 0; up < 3 && wrapper; up++) {
-          const rows = wrapper.querySelectorAll('[class*="voiceUser"], [class*="list_"] > div, [class*="list_"] > li');
-          if (rows.length > 0) {
-            for (const row of rows) {
-              if (row === chItem || row.contains(chItem) || chItem.contains(row)) continue;
-              const av = extractAvatarUrl(row);
-              const isVoiceUserRow = Boolean(row.className && typeof row.className === 'string' && /voiceUser/i.test(row.className));
-              if (!av && !isVoiceUserRow) continue;
-              let nm = '';
-              const un = row.querySelector('[class*="username"], [class*="name_"]');
-              if (un) nm = (un.textContent || '').trim();
-              if (!nm) {
-                const aria = (row.getAttribute('aria-label') || row.getAttribute('data-dnd-name') || '').trim();
-                if (aria) nm = aria.split(',')[0].trim();
-              }
-              if (!nm && av) {
-                for (const s of row.querySelectorAll('span, div')) {
-                  if (s.children.length > 0 || s.closest('button')) continue;
-                  const t = (s.textContent || '').trim();
-                  if (t && t.length <= 36 && !/^(LIVE|HD|SD)$/i.test(t)) { nm = t; break; }
-                }
-              }
-              if (nm || av) {
-                mergeParticipant({
-                  name: nm,
-                  avatar: av,
-                  hasCamera: remoteCamNameSet.has(nm.toLowerCase()),
-                  speaking: isElementSpeaking(row),
-                  muted: isElementMuted(row)
-                });
-              }
+        const containers = [];
+        let cur = chItem.closest('li') || chItem.parentElement;
+        for (let up = 0; up < 3 && cur; up++, cur = cur.parentElement) {
+          containers.push(cur);
+          if (cur.nextElementSibling) containers.push(cur.nextElementSibling);
+        }
+        const seenRows = new Set();
+        for (const box of containers) {
+          const rows = box.querySelectorAll('[class*="voiceUser" i], [class*="list_" i] > div, [class*="list_" i] > li');
+          for (const row of rows) {
+            if (seenRows.has(row)) continue;
+            seenRows.add(row);
+            if (row === chItem || row.contains(chItem) || chItem.contains(row)) continue;
+            // Skip other channel links in sibling list items
+            if (row.querySelector('a[href^="/channels/"]')) continue;
+            const av = extractAvatarUrl(row);
+            const nm = extractNameFromTile(row);
+            if (nm || av) {
+              mergeParticipant({
+                name: nm,
+                avatar: av,
+                hasCamera: Boolean(nm && remoteCamNameSet.has(nm.toLowerCase())),
+                speaking: isElementSpeaking(row),
+                muted: isElementMuted(row)
+              });
             }
-            if (byKey.size > 0) break;
           }
-          wrapper = wrapper.parentElement;
+          if (byKey.size > 0) break;
         }
       }
     } catch (e) {}
 
-    // Strategy B: Voice Call Stage tiles inside <main> (catches both camera & avatar-only tiles)
+    // Strategy B: Voice Call Stage tiles & filmstrip inside <main>
     try {
       const mainEl = document.querySelector('main') || document.body;
       if (mainEl) {
-        const stageAvatars = mainEl.querySelectorAll('img[src*="discordapp.com/avatars"], img[src*="discordapp.com/embed/avatars"], img[src*="discordapp.com/guilds/"]');
-        for (const img of stageAvatars) {
-          // Skip message chat avatars or tiny icons (< 24px) when possible
-          const rect = typeof img.getBoundingClientRect === 'function' ? img.getBoundingClientRect() : { width: 48, height: 48 };
-          if (rect.width > 0 && rect.width < 28) continue;
-          if (img.closest('[role="log"], [class*="chatContent"], [class*="messagesWrapper"]')) continue;
+        const candidateTiles = new Set();
 
-          let tile = img.parentElement;
-          for (let d = 0; d < 6 && tile; d++, tile = tile.parentElement) {
-            const tileAvs = tile.querySelectorAll('img[src*="discordapp.com/"]');
-            if (tileAvs.length > 1) {
-              tile = null;
-              break;
-            }
-            const rectT = typeof tile.getBoundingClientRect === 'function' ? tile.getBoundingClientRect() : { width: 0, height: 0 };
-            if (rectT.width >= 90 && rectT.height >= 70) break;
-          }
-          if (!tile) continue;
+        // B1: Explicit tile containers
+        for (const t of mainEl.querySelectorAll('[class*="tile_" i], [class*="tileChild" i], [data-selenium-video-tile]')) {
+          if (t.closest('[role="log"], [class*="chatContent"], [class*="messagesWrapper"]')) continue;
+          if (t.querySelectorAll('[class*="tile_" i]').length > 0) continue; // inner tile only
+          candidateTiles.add(t);
+        }
 
-          let nm = '';
-          const aria = (tile.getAttribute('aria-label') || img.getAttribute('alt') || '').trim();
-          if (aria && aria.length < 48 && !/avatar|icon|image|button/i.test(aria)) {
-            nm = aria.split(',')[0].trim();
-          }
-          if (!nm) {
-            for (const c of tile.querySelectorAll('span, div')) {
-              if (c.children.length > 0 || c.closest('button, [role="button"]')) continue;
-              const txt = (c.textContent || '').trim();
-              if (txt && txt.length >= 1 && txt.length <= 36 && !/^(LIVE|HD|SD|Watch Stream|Join Stream)$/i.test(txt)) {
-                nm = txt;
-                break;
-              }
+        // B2: Participant avatars inside Call Stage (ignoring Nitro avatar decorations!)
+        const stageAvatars = mainEl.querySelectorAll('img[src], [style*="url("]');
+        for (const node of stageAvatars) {
+          if (node.closest('[role="log"], [class*="chatContent"], [class*="messagesWrapper"], nav')) continue;
+          const src = node.tagName === 'IMG'
+            ? (node.getAttribute('src') || '')
+            : (((node.style && node.style.backgroundImage) || node.getAttribute('style') || '').match(/url\\(["']?(https?:\\/\\/[^"')]+)["']?\\)/i) || [])[1] || '';
+          if (!isRealAvatarUrl(src)) continue;
+
+          let tile = node.parentElement;
+          let picked = null;
+          for (let d = 0; d < 10 && tile && tile !== mainEl; d++, tile = tile.parentElement) {
+            // Count DISTINCT real avatar URLs (so Nitro decorations & blurred copies don't disqualify the tile!)
+            const distinctAvs = new Set();
+            for (const im of tile.querySelectorAll('img[src]')) {
+              const s = im.getAttribute('src') || '';
+              if (isRealAvatarUrl(s)) distinctAvs.add(s.split('?')[0]);
             }
+            if (distinctAvs.size > 1) break;
+            picked = tile;
+            if (extractNameFromTile(tile)) break;
           }
+          if (picked) candidateTiles.add(picked);
+        }
+
+        for (const tile of candidateTiles) {
+          const av = extractAvatarUrl(tile);
+          const nm = extractNameFromTile(tile);
+          if (!nm && !av) continue;
           const tileVideo = tile.querySelector('video');
           const hasLiveRemoteVid = Boolean(
             tileVideo
@@ -680,11 +972,10 @@ const MAIN_WORLD_HOOK = `
             && tileVideo.srcObject.getVideoTracks
             && tileVideo.srcObject.getVideoTracks().some(t => t.readyState === 'live' && !t.muted && !isOwnTrack(t))
           );
-
           mergeParticipant({
             name: nm,
-            avatar: img.getAttribute('src') || '',
-            hasCamera: hasLiveRemoteVid || (nm && remoteCamNameSet.has(nm.toLowerCase())),
+            avatar: av,
+            hasCamera: hasLiveRemoteVid || Boolean(nm && remoteCamNameSet.has(nm.toLowerCase())),
             speaking: isElementSpeaking(tile),
             muted: isElementMuted(tile)
           });
@@ -692,9 +983,19 @@ const MAIN_WORLD_HOOK = `
       }
     } catch (e) {}
 
-    // Ensure every active remote cam has hasCamera=true on matching participant
+    // Strategy C: Ground-truth Voice Gateway user IDs (guarantees every remote user in VC ALWAYS shows!)
+    for (const uid of voiceUserIds) {
+      if (selfId && uid === selfId) continue;
+      mergeParticipant({
+        userId: uid,
+        hasCamera: voiceVideoUsers.has(uid) || remoteCamUserIds.has(uid),
+        speaking: Boolean(voiceSpeakingMap.get(uid)),
+        muted: false
+      });
+    }
+
     for (const entry of byKey.values()) {
-      if (remoteCamNameSet.has(entry.name.toLowerCase())) {
+      if (remoteCamNameSet.has(entry.name.toLowerCase()) || (entry.userId && remoteCamUserIds.has(entry.userId))) {
         entry.hasCamera = true;
       }
     }
@@ -714,8 +1015,9 @@ const MAIN_WORLD_HOOK = `
         continue;
       }
       if (rec.active && !rec.track.muted) {
-        const freshName = guessNameForTrack(rec.track);
-        if (freshName) rec.name = freshName;
+        const owner = guessOwnerForTrack(rec.track, rec.stream);
+        if (owner.userId && !rec.userId) rec.userId = owner.userId;
+        if (owner.name) rec.name = owner.name;
         out.push(rec);
       }
     }
@@ -738,13 +1040,15 @@ const MAIN_WORLD_HOOK = `
       return;
     }
 
+    const owner = guessOwnerForTrack(track, stream);
     const rec = {
       track,
       pc: pc || null,
       stream: stream || null,
       active: !track.muted,
       muteTimer: null,
-      name: guessNameForTrack(track)
+      userId: owner.userId || '',
+      name: owner.name || ''
     };
     remoteVideoTracks.set(track.id, rec);
 
@@ -834,9 +1138,10 @@ const MAIN_WORLD_HOOK = `
               rec.active = true;
               foundNew = true;
             }
-            const nm = guessNameForTrack(t);
-            if (nm && nm !== rec.name) {
-              rec.name = nm;
+            const owner = guessOwnerForTrack(t, src);
+            if (owner.userId && !rec.userId) rec.userId = owner.userId;
+            if (owner.name && owner.name !== rec.name) {
+              rec.name = owner.name;
               sendRelayMetaOnly();
             }
           }
@@ -853,6 +1158,14 @@ const MAIN_WORLD_HOOK = `
     function WrappedRTCPeerConnection(...args) {
       const pc = new OrigRTCPeerConnection(...args);
       discordPCs.add(pc);
+      // Passively parse SDP a=ssrc / a=msid to correlate remote video tracks -> Discord user IDs
+      if (typeof pc.setRemoteDescription === 'function') {
+        const origSRD = pc.setRemoteDescription.bind(pc);
+        pc.setRemoteDescription = function (desc, ...rest) {
+          try { if (desc && desc.sdp) parseSdpTrackOwners(desc.sdp); } catch (e) {}
+          return origSRD(desc, ...rest);
+        };
+      }
       pc.addEventListener('track', (ev) => {
         if (ev && ev.track && ev.track.kind === 'video') {
           registerRemoteVideoTrack(ev.track, pc, (ev.streams && ev.streams[0]) || null);
@@ -925,12 +1238,16 @@ const MAIN_WORLD_HOOK = `
     return meta;
   }
 
-  function sendRelayMetaOnly() {
+  function sendRelayMetaOnly(force = false) {
     if (!relaySessionId || !relayPC) return;
+    const meta = buildRelayMeta();
+    const sig = JSON.stringify(meta);
+    if (!force && sig === lastSentMetaSig) return;
+    lastSentMetaSig = sig;
     sendToFlyout({
       type: 'meta',
       sessionId: relaySessionId,
-      meta: buildRelayMeta()
+      meta
     });
   }
 
@@ -1062,11 +1379,13 @@ const MAIN_WORLD_HOOK = `
       const offer = await pc.createOffer();
       if (relayPC !== pc || relaySessionId !== sid) return;
       await pc.setLocalDescription(offer);
+      const offerMeta = buildRelayMeta();
+      lastSentMetaSig = JSON.stringify(offerMeta);
       sendToFlyout({
         type: 'offer',
         sessionId: sid,
         sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
-        meta: buildRelayMeta()
+        meta: offerMeta
       });
     } catch (e) {
       relayNegotiating = false;
@@ -1426,7 +1745,32 @@ const MAIN_WORLD_HOOK = `
       )
     );
     const cameraOn = Boolean(camOffBtn);
-    const participants = inVoice ? readVoiceParticipants(activeRemoteCams) : [];
+    const participants = inVoice ? readVoiceParticipants(activeRemoteCams, channelName) : [];
+
+    // Reconcile camera names with discovered participants (by userId, or 1-to-1 when unambiguous)
+    if (activeRemoteCams.length > 0 && participants.length > 0) {
+      let camNameUpdated = false;
+      for (const rec of activeRemoteCams) {
+        if (!rec.name && rec.userId) {
+          const hit = participants.find(p => p.userId && p.userId === rec.userId && p.name && p.name !== 'In Voice');
+          if (hit) { rec.name = hit.name; camNameUpdated = true; }
+        }
+      }
+      if (activeRemoteCams.length === 1 && !activeRemoteCams[0].name) {
+        const videoCandidates = participants.filter(p => p.hasCamera && p.name && p.name !== 'In Voice');
+        if (videoCandidates.length === 1) {
+          activeRemoteCams[0].name = videoCandidates[0].name;
+          camNameUpdated = true;
+        } else if (participants.length === 1 && participants[0].name && participants[0].name !== 'In Voice') {
+          activeRemoteCams[0].name = participants[0].name;
+          participants[0].hasCamera = true;
+          camNameUpdated = true;
+        }
+      }
+      if (camNameUpdated) sendRelayMetaOnly();
+    } else if (activeRemoteCams.length > 0) {
+      sendRelayMetaOnly();
+    }
 
     return {
       loggedIn,
