@@ -235,7 +235,7 @@ const MAIN_WORLD_HOOK = `
     const camOnBtn = findButtonByLabels(['Turn On Camera']);
     const rtcPanel = document.querySelector('[class*="rtcConnectionStatus"], [aria-label*="Voice Connected"], [class*="connection_"] a[href*="/channels/"]');
     const streaming = isStreamLive() || Boolean(stopStreamBtn);
-    const inVoice = Boolean(disconnectBtn || rtcPanel || camOnBtn || camOffBtn || streaming);
+    const inVoice = Boolean(disconnectBtn || rtcPanel || camOnBtn || camOffBtn || streaming || window.opener);
     const onChannelsUrl = /\\/channels\\//i.test(location.pathname || '');
     const loggedIn = Boolean(onChannelsUrl || muteBtn || deafenBtn || document.querySelector('[aria-label="User Settings"], [data-list-item-id^="guildsnav___"]'));
 

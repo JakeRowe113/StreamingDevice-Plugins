@@ -59,6 +59,8 @@
             gap: 8px;
             min-width: 0;
             flex: 1;
+            -webkit-app-region: drag;
+            cursor: grab;
         }
 
         .dot {
@@ -97,6 +99,8 @@
             border-radius: 999px;
             padding: 3px 8px;
             flex-shrink: 0;
+            -webkit-app-region: no-drag;
+            cursor: pointer;
         }
 
         .controls {
@@ -104,6 +108,7 @@
             align-items: center;
             gap: 4px;
             flex-shrink: 0;
+            -webkit-app-region: no-drag;
         }
 
         .ico-btn {

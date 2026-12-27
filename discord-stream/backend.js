@@ -88,10 +88,14 @@ function init(hostApi) {
     config: Object.assign({}, config)
   };
 
+  function hasLivePopout() {
+    return Boolean(popoutWin && !popoutWin.isDestroyed());
+  }
+
   function broadcastState() {
     state.docked = docked;
     state.flyoutExpanded = flyoutExpanded;
-    state.flyoutVisible = Boolean((state.inVoice || state.streaming) && !docked);
+    state.flyoutVisible = Boolean((state.inVoice || state.streaming || hasLivePopout()) && !docked);
     state.audioBridgeReady = audioBridgeReady;
     state.audioBridgeError = audioBridgeError;
     state.config = Object.assign({}, config);
@@ -206,16 +210,19 @@ function init(hostApi) {
 
   function ensureFlyoutWindow() {
     if (flyoutWin && !flyoutWin.isDestroyed()) return flyoutWin;
+    const cb = getMainContentBounds();
     const win = new BrowserWindow({
       width: 248,
       height: 44,
+      x: Math.round(cb.x + cb.width - 264),
+      y: Math.round(cb.y + 16),
       show: false,
       frame: false,
       transparent: true,
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: false,
-      movable: false,
+      movable: true,
       focusable: false,
       hasShadow: false,
       webPreferences: {
@@ -229,11 +236,11 @@ function init(hostApi) {
     }
     win.loadFile(path.join(__dirname, 'discord-flyout.html')).catch(() => {});
     win.once('ready-to-show', () => {
-      if ((state.inVoice || state.streaming) && !docked) syncFlyoutAndPipLayout();
+      if ((state.inVoice || state.streaming || hasLivePopout()) && !docked) syncFlyoutAndPipLayout();
     });
     win.webContents.on('did-finish-load', () => {
       try { win.webContents.send('discord-stream-state', Object.assign({}, state)); } catch (e) {}
-      if ((state.inVoice || state.streaming) && !docked) syncFlyoutAndPipLayout();
+      if ((state.inVoice || state.streaming || hasLivePopout()) && !docked) syncFlyoutAndPipLayout();
     });
     win.on('closed', () => { flyoutWin = null; });
     flyoutWin = win;
@@ -241,17 +248,11 @@ function init(hostApi) {
   }
 
   function syncFlyoutAndPipLayout() {
-    const shouldShowFlyout = Boolean((state.inVoice || state.streaming) && !docked);
+    const shouldShowFlyout = Boolean((state.inVoice || state.streaming || hasLivePopout()) && !docked);
     if (!shouldShowFlyout) {
       flyoutExpanded = false;
       if (flyoutWin && !flyoutWin.isDestroyed()) {
         try { flyoutWin.hide(); } catch (e) {}
-      }
-      if (popoutWin && !popoutWin.isDestroyed()) {
-        try {
-          popoutWin.setAlwaysOnTop(false);
-          popoutWin.hide();
-        } catch (e) {}
       }
       if (!docked && discordWin && !discordWin.isDestroyed()) {
         try {
@@ -262,43 +263,31 @@ function init(hostApi) {
       return;
     }
 
-    const cb = getMainContentBounds();
     const fWin = ensureFlyoutWindow();
-    const margin = 16;
+    const fBounds = fWin.getBounds();
 
     if (flyoutExpanded) {
-      const panelW = Math.min(420, Math.max(340, Math.round(cb.width * 0.3)));
-      const barH = 50;
-      const popH = Math.min(500, Math.max(280, Math.round(cb.height * 0.56)));
-      const x = Math.round(cb.x + cb.width - panelW - margin);
-      const y = Math.round(cb.y + margin);
-
-      try { fWin.setBounds({ x, y, width: panelW, height: barH }, false); } catch (e) {}
+      try { fWin.setSize(380, 50, false); } catch (e) {}
       pinAboveKiosk(fWin, false);
 
-      if (popoutWin && !popoutWin.isDestroyed()) {
-        try { popoutWin.setBounds({ x, y: y + barH + 4, width: panelW, height: popH }, false); } catch (e) {}
+      if (hasLivePopout()) {
         pinAboveKiosk(popoutWin, false);
       } else {
         // Trigger Discord's own native Pop Out cameras window
         runDiscordAction('openNativePopout').catch(() => {});
       }
     } else {
-      const pillW = 248;
-      const pillH = 44;
-      const x = Math.round(cb.x + cb.width - pillW - margin);
-      const y = Math.round(cb.y + margin);
-
-      try { fWin.setBounds({ x, y, width: pillW, height: pillH }, false); } catch (e) {}
+      try { fWin.setSize(248, 44, false); } catch (e) {}
       pinAboveKiosk(fWin, false);
 
-      if (popoutWin && !popoutWin.isDestroyed()) {
+      if (hasLivePopout()) {
         try {
           popoutWin.setAlwaysOnTop(false);
           popoutWin.hide();
         } catch (e) {}
       }
     }
+    void fBounds;
   }
 
   function syncDockedBounds() {
@@ -349,27 +338,26 @@ function init(hostApi) {
       const u = String(url || '');
       const fn = String(frameName || '');
       // Allow Discord's native Call / Cameras Popout window!
+      // IMPORTANT: Do NOT override webPreferences here so window.opener stays intact
+      // and Discord's React PopoutWindow renders all live camera tiles natively.
       if (!u || u === 'about:blank' || /discord\.com\/popout/i.test(u) || /popout/i.test(fn)) {
         const cb = getMainContentBounds();
-        const panelW = Math.min(420, Math.max(340, Math.round(cb.width * 0.3)));
-        const popH = Math.min(500, Math.max(280, Math.round(cb.height * 0.56)));
+        const panelW = Math.min(460, Math.max(360, Math.round(cb.width * 0.32)));
+        const popH = Math.min(520, Math.max(300, Math.round(cb.height * 0.58)));
         return {
           action: 'allow',
           overrideBrowserWindowOptions: {
             width: panelW,
             height: popH,
             x: Math.round(cb.x + cb.width - panelW - 16),
-            y: Math.round(cb.y + 70),
-            frame: false,
+            y: Math.round(cb.y + 72),
+            frame: true,
+            autoHideMenuBar: true,
             alwaysOnTop: true,
             skipTaskbar: true,
             resizable: true,
             movable: true,
-            backgroundColor: '#1e1f22',
-            webPreferences: {
-              partition: PARTITION,
-              backgroundThrottling: false
-            }
+            backgroundColor: '#1e1f22'
           }
         };
       }
@@ -385,11 +373,18 @@ function init(hostApi) {
       }
       popoutWin = childWin;
       flyoutExpanded = true;
+      try { childWin.setMenuBarVisibility(false); } catch (e) {}
       pinAboveKiosk(childWin, false);
       childWin.once('ready-to-show', () => {
-        if (!docked && (state.inVoice || state.streaming)) {
-          syncFlyoutAndPipLayout();
-        }
+        if (!docked) pinAboveKiosk(childWin, false);
+      });
+      // Re-assert top stacking briefly while X11 finishes mapping the new popout window
+      [300, 900, 1800].forEach((ms) => {
+        setTimeout(() => {
+          if (popoutWin === childWin && !childWin.isDestroyed() && flyoutExpanded && !docked) {
+            pinAboveKiosk(childWin, false);
+          }
+        }, ms);
       });
       childWin.on('closed', () => {
         if (popoutWin === childWin) popoutWin = null;
@@ -704,6 +699,10 @@ function init(hostApi) {
     audioBridgeReady = false;
     hwSinkDesc = '';
     flyoutExpanded = false;
+    if (popoutWin && !popoutWin.isDestroyed()) {
+      try { popoutWin.destroy(); } catch (e) {}
+    }
+    popoutWin = null;
     state.streaming = false;
     state.inVoice = false;
     state.cameraOn = false;
