@@ -121,11 +121,13 @@ class RipJobRunner extends EventEmitter {
     this.promotedPreExtract = false;
     this.cancelled = false;
     this.lastEmitAt = 0;
-    this.queuedPayload = null;
+    this.queuedPayloads = [];
+    this.activePreExtractId = '';
     this.currentLogFile = '';
     this.state = {
       active: false,
       discEjected: false,
+      driveAvailable: false,
       done: false,
       success: false,
       mode: '',
@@ -138,6 +140,7 @@ class RipJobRunner extends EventEmitter {
       lastLogFile: '',
       pendingTransfer: null,
       queuedJob: null,
+      queuedJobs: [],
       lastTempDir: '',
       tempFileCount: 0,
       tempSizeBytes: 0
@@ -273,8 +276,18 @@ class RipJobRunner extends EventEmitter {
     }
   }
 
+  _syncQueueMeta() {
+    const busy = Boolean(this.activePreExtractId || this.state.queuedJobs.some(q => q.status === 'reading' || q.status === 'ejecting'));
+    this.state.queuedJob = this.state.queuedJobs.find(q => q.status === 'reading' || q.status === 'ejecting') || this.state.queuedJobs[0] || null;
+    this.state.driveAvailable = Boolean(this.state.active && this.state.discEjected && !busy);
+  }
+
   getState() {
-    return Object.assign({}, this.state, { logs: this.state.logs.slice() });
+    this._syncQueueMeta();
+    return Object.assign({}, this.state, {
+      logs: this.state.logs.slice(),
+      queuedJobs: this.state.queuedJobs.map(q => Object.assign({}, q))
+    });
   }
 
   _emitState(force = false) {
@@ -714,7 +727,8 @@ class RipJobRunner extends EventEmitter {
     });
   }
 
-  async _preExtractQueued(payload) {
+  async _preExtractQueued(payload, jobMeta) {
+    const qid = payload._queueId;
     try {
       const makemkv = await whichBin(['makemkvcon', 'makemkv.makemkvcon']);
       if (!makemkv) throw new Error('MakeMKV not found.');
@@ -738,17 +752,22 @@ class RipJobRunner extends EventEmitter {
             const p = line.slice(5).split(',').map(Number);
             if (p.length >= 3 && p[2] > 0) {
               const prePct = Math.max(0, Math.min(99, basePct + (p[1] / p[2]) * spanPct));
-              if (this.state.queuedJob) {
-                this.state.queuedJob.pct = prePct;
+              if (jobMeta && this.state.queuedJobs.includes(jobMeta)) {
+                jobMeta.pct = prePct;
                 this._emitState(false);
-              } else if (this.promotedPreExtract) {
+              } else if (this.promotedPreExtract && this.activePreExtractId === qid) {
                 this._setProgress('Step 1 of 4 • Next Disc', 'Reading Disc', Math.max(2, prePct * 0.4));
               }
             }
           } else if (line.startsWith('MSG:')) {
             const m = line.match(/"([^"]+)"/);
-            if (m && /error|failed|corrupt|hash|key|expired|unreadable|unable|too old/i.test(m[1])) {
-              lastMkvErr = m[1];
+            if (m) {
+              this._appendLogFile(`[Pre-Read: ${jobMeta.summary}] ${m[1]}`);
+              if (/error|failed|corrupt|hash|key|expired|unreadable|unable|too old/i.test(m[1])) {
+                if (!/^Copy complete\./i.test(m[1]) || !lastMkvErr) {
+                  lastMkvErr = m[1];
+                }
+              }
             }
           }
         });
@@ -783,27 +802,29 @@ class RipJobRunner extends EventEmitter {
         payload._preExtracted = { ok: true, jobTempDir, mkvFiles };
       }
 
-      if (this.preExtractCancelled) return;
-      if (this.state.queuedJob) {
-        this.state.queuedJob.status = 'ejecting';
-        this.state.queuedJob.pct = 98;
+      if (this.preExtractCancelled || payload._cancelled) return;
+      if (jobMeta && this.state.queuedJobs.includes(jobMeta)) {
+        jobMeta.status = 'ejecting';
+        jobMeta.pct = 98;
         this._emitState(true);
       }
       await this._ejectDisc();
 
-      if (this.state.queuedJob) {
-        this.state.queuedJob.status = 'ready';
-        this.state.queuedJob.pct = 100;
-        this._log(`✓ Next disc ready to transcode (${this.state.queuedJob.summary})`);
+      if (this.activePreExtractId === qid) this.activePreExtractId = '';
+      if (jobMeta && this.state.queuedJobs.includes(jobMeta)) {
+        jobMeta.status = 'ready';
+        jobMeta.pct = 100;
+        this._log(`✓ Next disc ready to transcode (${jobMeta.summary})`);
         this._emitState(true);
       }
     } catch (err) {
-      if (this.preExtractCancelled) return;
+      if (this.activePreExtractId === qid) this.activePreExtractId = '';
+      if (this.preExtractCancelled || payload._cancelled) return;
       payload._preExtracted = { ok: false, error: err.message };
-      if (this.state.queuedJob) {
-        this.state.queuedJob.status = 'error';
-        this.state.queuedJob.error = err.message;
-        this._log(`! Pre-reading next disc failed: ${err.message}`);
+      if (jobMeta && this.state.queuedJobs.includes(jobMeta)) {
+        jobMeta.status = 'error';
+        jobMeta.error = err.message;
+        this._log(`! Pre-reading next disc failed (${jobMeta.summary}): ${err.message}`);
         this._emitState(true);
       }
     }
@@ -827,6 +848,9 @@ class RipJobRunner extends EventEmitter {
     if (!this.state.discEjected) {
       return { ok: false, message: 'Wait until the current disc ejects before queueing the next rip.' };
     }
+    if (this.activePreExtractId || this.state.queuedJobs.some(q => q.status === 'reading' || q.status === 'ejecting')) {
+      return { ok: false, message: 'Wait until the currently reading queued disc finishes ejecting.' };
+    }
     const baseTemp = String(payload.tempDir || '').trim();
     if (!baseTemp) {
       return { ok: false, message: 'Missing temp directory.' };
@@ -836,9 +860,20 @@ class RipJobRunner extends EventEmitter {
       ? `${String(payload.movie || 'Movie').trim()} (${String(payload.year || '').trim()})`
       : `${String(payload.show || 'TV Show').trim()} • Season ${payload.season || 1}`;
     const jobTempDir = createJobTempDir(baseTemp);
+    const id = `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     this.preExtractCancelled = false;
-    this.queuedPayload = Object.assign({}, payload, { mode, _jobTempDir: jobTempDir, _preExtracted: null });
-    this.state.queuedJob = {
+    this.activePreExtractId = id;
+
+    const item = Object.assign({}, payload, {
+      mode,
+      _queueId: id,
+      _jobTempDir: jobTempDir,
+      _preExtracted: null,
+      _preExtractPromise: null,
+      _cancelled: false
+    });
+    const jobMeta = {
+      id,
       mode,
       summary,
       status: 'reading',
@@ -846,52 +881,81 @@ class RipJobRunner extends EventEmitter {
       jobTempDir,
       queuedAt: new Date().toISOString()
     };
-    this._log(`Queued next rip (reading disc in parallel): ${summary}`);
+    this.queuedPayloads.push(item);
+    this.state.queuedJobs.push(jobMeta);
+    this._log(`Queued next rip #${this.state.queuedJobs.length} (reading disc in parallel): ${summary}`);
     this._emitState(true);
 
-    // Begin reading the next disc immediately into its own isolated temp subfolder!
-    this.preExtractPromise = this._preExtractQueued(this.queuedPayload);
+    item._preExtractPromise = this._preExtractQueued(item, jobMeta);
+    this.preExtractPromise = item._preExtractPromise;
     return { ok: true, state: this.getState() };
   }
 
-  clearQueue() {
+  _killPreExtractProc() {
+    if (!this.preExtractProc) return;
+    try { process.kill(-this.preExtractProc.pid, 'SIGKILL'); } catch (e) {
+      try { this.preExtractProc.kill('SIGKILL'); } catch (e2) {}
+    }
+    this.preExtractProc = null;
+    const helper = resolveRipHelperPath();
+    const user = (() => { try { return os.userInfo().username; } catch (e) { return 'kiosk'; } })();
+    if (helper) {
+      runCmd('sudo', ['-n', helper, 'kill-makemkv', user], 3000).catch(() => {});
+    }
+    const uid = typeof process.getuid === 'function' ? String(process.getuid()) : '';
+    if (uid) {
+      runCmd('pkill', ['-9', '-u', uid, '-x', 'makemkvcon'], 2000).catch(() => {});
+      runCmd('pkill', ['-9', '-u', uid, '-x', 'mmccextr'], 2000).catch(() => {});
+    }
+  }
+
+  clearQueue(id = null) {
+    if (id) {
+      const idx = this.queuedPayloads.findIndex(p => p._queueId === id);
+      if (idx >= 0) {
+        const [removed] = this.queuedPayloads.splice(idx, 1);
+        removed._cancelled = true;
+        if (this.activePreExtractId === id) {
+          this.preExtractCancelled = true;
+          this._killPreExtractProc();
+          this.activePreExtractId = '';
+          this.preExtractPromise = null;
+        }
+        if (removed._jobTempDir) cleanTempDir(removed._jobTempDir);
+      }
+      this.state.queuedJobs = this.state.queuedJobs.filter(q => q.id !== id);
+      this._emitState(true);
+      return { ok: true, state: this.getState() };
+    }
+
     this.preExtractCancelled = true;
-    if (this.preExtractProc) {
-      try { process.kill(-this.preExtractProc.pid, 'SIGKILL'); } catch (e) {
-        try { this.preExtractProc.kill('SIGKILL'); } catch (e2) {}
-      }
-      this.preExtractProc = null;
-      // On kiosk Electron with Snap AppArmor, invoke unconfined helper to kill only makemkvcon
-      // without touching an active HandBrakeCLI transcode.
-      const helper = resolveRipHelperPath();
-      const user = (() => { try { return os.userInfo().username; } catch (e) { return 'kiosk'; } })();
-      if (helper) {
-        runCmd('sudo', ['-n', helper, 'kill-makemkv', user], 3000).catch(() => {});
-      }
-      const uid = typeof process.getuid === 'function' ? String(process.getuid()) : '';
-      if (uid) {
-        runCmd('pkill', ['-9', '-u', uid, '-x', 'makemkvcon'], 2000).catch(() => {});
-        runCmd('pkill', ['-9', '-u', uid, '-x', 'mmccextr'], 2000).catch(() => {});
-      }
+    this._killPreExtractProc();
+    for (const p of this.queuedPayloads) {
+      p._cancelled = true;
+      if (p._jobTempDir) cleanTempDir(p._jobTempDir);
     }
-    if (this.queuedPayload && this.queuedPayload._jobTempDir) {
-      cleanTempDir(this.queuedPayload._jobTempDir);
-    }
-    this.queuedPayload = null;
+    this.queuedPayloads = [];
+    this.activePreExtractId = '';
     this.preExtractPromise = null;
+    this.state.queuedJobs = [];
     this.state.queuedJob = null;
     this._emitState(true);
     return { ok: true, state: this.getState() };
   }
 
   _handoffToQueuedNext(prevSummary = '') {
-    if (!this.queuedPayload || this.cancelled) return false;
-    const nextPayload = this.queuedPayload;
-    const nextInfo = this.state.queuedJob || {};
-    const inFlightPre = this.preExtractPromise;
-    this.queuedPayload = null;
-    this.preExtractPromise = null;
-    this.state.queuedJob = null;
+    if (this.cancelled) return false;
+    while (this.queuedPayloads.length > 0 && this.state.queuedJobs[0] && this.state.queuedJobs[0].status === 'error') {
+      const bad = this.queuedPayloads.shift();
+      const badMeta = this.state.queuedJobs.shift();
+      this._log(`! Skipping failed queued disc: ${badMeta.summary}`);
+      if (bad && bad._jobTempDir) cleanTempDir(bad._jobTempDir);
+    }
+    if (this.queuedPayloads.length === 0) return false;
+
+    const nextPayload = this.queuedPayloads.shift();
+    const nextInfo = this.state.queuedJobs.shift() || {};
+    const inFlightPre = nextPayload._preExtractPromise || null;
 
     if (prevSummary) this._log(`✓ Finished: ${prevSummary}`);
     this.state.active = true;
@@ -956,6 +1020,7 @@ class RipJobRunner extends EventEmitter {
     this.state = {
       active: true,
       discEjected: false,
+      driveAvailable: false,
       done: false,
       success: false,
       mode,
@@ -968,6 +1033,7 @@ class RipJobRunner extends EventEmitter {
       lastLogFile: this.state.lastLogFile || '',
       pendingTransfer: this.state.pendingTransfer,
       queuedJob: this.state.queuedJob,
+      queuedJobs: this.state.queuedJobs || [],
       lastTempDir: String(payload.tempDir || '').trim(),
       tempFileCount: 0,
       tempSizeBytes: 0
@@ -986,7 +1052,7 @@ class RipJobRunner extends EventEmitter {
   }
 
   async scanDiscTitles(opts = {}) {
-    if (this.state.active && !this.state.discEjected) {
+    if (this.state.active && (!this.state.discEjected || this.activePreExtractId)) {
       return { ok: false, message: 'Optical drive is still in use by the active rip.' };
     }
     const makemkv = await whichBin(['makemkvcon', 'makemkv.makemkvcon']);

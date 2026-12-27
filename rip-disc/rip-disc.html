@@ -581,9 +581,18 @@
             100% { transform: translate(-50%, -50%) scale(2.0); opacity: 0; }
         }
 
-        /* Queued next-disc pill color per step */
-        #rip-queued-pill {
+        /* Queued next-disc pill stack (each card colored by step) */
+        #rip-queued-list {
             display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            max-height: 176px;
+            overflow-y: auto;
+        }
+        .rip-queued-pill {
+            display: inline-flex;
             align-items: center;
             gap: 10px;
             padding: 8px 14px;
@@ -595,25 +604,25 @@
             font-weight: 600;
             transition: background 0.5s ease, border-color 0.5s ease, color 0.5s ease, box-shadow 0.5s ease;
         }
-        #rip-queued-pill.queued-pill-reading {
+        .rip-queued-pill.queued-pill-reading {
             background: rgba(56, 189, 248, 0.14);
             border-color: rgba(56, 189, 248, 0.48);
             color: #7dd3fc;
             box-shadow: 0 0 16px rgba(56, 189, 248, 0.18);
         }
-        #rip-queued-pill.queued-pill-ejecting {
+        .rip-queued-pill.queued-pill-ejecting {
             background: rgba(251, 191, 36, 0.14);
             border-color: rgba(251, 191, 36, 0.48);
             color: #fde047;
             box-shadow: 0 0 16px rgba(251, 191, 36, 0.18);
         }
-        #rip-queued-pill.queued-pill-ready {
+        .rip-queued-pill.queued-pill-ready {
             background: rgba(139, 92, 246, 0.16);
             border-color: rgba(168, 85, 247, 0.52);
             color: #d8b4fe;
             box-shadow: 0 0 16px rgba(139, 92, 246, 0.22);
         }
-        #rip-queued-pill.queued-pill-error {
+        .rip-queued-pill.queued-pill-error {
             background: rgba(248, 113, 113, 0.14);
             border-color: rgba(248, 113, 113, 0.48);
             color: #fca5a5;
@@ -1788,10 +1797,7 @@
                     <div class="progress-track"><div class="progress-fill" id="rip-progress-fill"></div></div>
                 </div>
                 <p class="step-sub" style="margin-top: -6px;">Running in the background — you can safely leave this page or watch another app and come back anytime to check progress.</p>
-                <div id="rip-queued-pill">
-                    <span id="rip-queued-text">Next up: ...</span>
-                    <button class="btn" style="padding: 3px 10px; font-size: 0.75rem;" onclick="clearQueuedRip()">Remove</button>
-                </div>
+                <div id="rip-queued-list"></div>
                 <pre class="log-box" id="rip-log-box" style="display: none;"></pre>
                 <div class="nav-actions">
                     <button class="btn primary" id="btn-queue-next" style="display: none;" onclick="openQueueNextWizard()">+ Queue Next Disc</button>

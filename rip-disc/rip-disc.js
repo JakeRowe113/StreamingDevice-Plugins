@@ -31,7 +31,9 @@
     let activeJob = null;
     let queueMode = false;
     let currentDiscEjected = false;
+    let currentDriveAvailable = false;
     let currentQueuedJob = null;
+    let currentQueuedJobs = [];
     let discReady = false;
     let discDisplayLabel = 'No disc inserted';
     let discRawLabel = '';
@@ -883,7 +885,7 @@
         if (eyeEl && eyebrow) eyeEl.textContent = eyebrow;
         if (titleEl && title) titleEl.textContent = title;
         const phase = inferRipPhase(eyebrow, title);
-        const isQueueReading = Boolean(currentQueuedJob && currentQueuedJob.status === 'reading');
+        const isQueueReading = currentQueuedJobs.some(q => q.status === 'reading' || q.status === 'ejecting');
         const isDiscActive = phase === 'reading' || phase === 'ejecting' || isQueueReading;
         ['reading', 'ejecting', 'transcoding', 'moving', 'cleaning'].forEach(p => {
             document.body.classList.toggle(`rip-phase-${p}`, p === phase);
@@ -1506,45 +1508,54 @@
         }
     };
 
-    // === QUEUE NEXT DISC (ONLY AFTER DRIVE EJECTS) ===
+    // === QUEUE NEXT DISC (MULTI-DISC FIFO QUEUE) ===
     function updateQueueUi() {
         const qBtn = document.getElementById('btn-queue-next');
-        const qPill = document.getElementById('rip-queued-pill');
-        const qText = document.getElementById('rip-queued-text');
+        const qList = document.getElementById('rip-queued-list');
         const qBanner = document.getElementById('queue-mode-banner');
-        const canQueue = Boolean(activeJob && currentDiscEjected && !currentQueuedJob);
+        const canQueue = Boolean(activeJob && currentDriveAvailable);
 
         if (qBtn) qBtn.style.display = canQueue ? '' : 'none';
-        if (qPill && qText) {
-            qPill.classList.remove('queued-pill-reading', 'queued-pill-ejecting', 'queued-pill-ready', 'queued-pill-error');
-            if (activeJob && currentQueuedJob) {
-                let statusSuffix = '';
-                const st = currentQueuedJob.status || 'reading';
-                if (st === 'reading') {
-                    const p = Math.round(Number(currentQueuedJob.pct) || 0);
-                    statusSuffix = ` — Reading Disc ${p}%`;
-                    qPill.classList.add('queued-pill-reading');
-                } else if (st === 'ejecting') {
-                    statusSuffix = ' — Ejecting Disc';
-                    qPill.classList.add('queued-pill-ejecting');
-                } else if (st === 'ready') {
-                    statusSuffix = ' — Ready to Transcode ✓';
-                    qPill.classList.add('queued-pill-ready');
-                } else if (st === 'error') {
-                    statusSuffix = ` — Error: ${currentQueuedJob.error || 'Read failed'}`;
-                    qPill.classList.add('queued-pill-error');
-                }
-                qText.textContent = `Next Up: ${currentQueuedJob.summary}${statusSuffix}`;
-                qPill.style.display = 'inline-flex';
+        if (qList) {
+            if (activeJob && currentQueuedJobs.length > 0) {
+                qList.innerHTML = currentQueuedJobs.map((job, idx) => {
+                    const st = job.status || 'reading';
+                    let cls = 'queued-pill-reading';
+                    let statusSuffix = '';
+                    if (st === 'reading') {
+                        const p = Math.round(Number(job.pct) || 0);
+                        statusSuffix = ` — Reading Disc ${p}%`;
+                        cls = 'queued-pill-reading';
+                    } else if (st === 'ejecting') {
+                        statusSuffix = ' — Ejecting Disc';
+                        cls = 'queued-pill-ejecting';
+                    } else if (st === 'ready') {
+                        statusSuffix = ' — Ready to Transcode ✓';
+                        cls = 'queued-pill-ready';
+                    } else if (st === 'error') {
+                        statusSuffix = ` — Error: ${job.error || 'Read failed'}`;
+                        cls = 'queued-pill-error';
+                    }
+                    const prefix = idx === 0 ? 'Next Up' : `Queue #${idx + 1}`;
+                    const safeId = escapeHtml(job.id || '');
+                    return `
+                        <div class="rip-queued-pill ${cls}">
+                            <span>${escapeHtml(prefix)}: ${escapeHtml(job.summary || '')}${escapeHtml(statusSuffix)}</span>
+                            <button class="btn" style="padding: 3px 10px; font-size: 0.75rem;" onclick="clearQueuedRip('${safeId}')">Remove</button>
+                        </div>
+                    `;
+                }).join('');
+                qList.style.display = 'flex';
             } else {
-                qPill.style.display = 'none';
+                qList.innerHTML = '';
+                qList.style.display = 'none';
             }
         }
         if (qBanner) qBanner.style.display = (queueMode && activeJob) ? 'inline-flex' : 'none';
     }
 
     window.openQueueNextWizard = function () {
-        if (!activeJob || !currentDiscEjected) return;
+        if (!activeJob || !currentDriveAvailable) return;
         queueMode = true;
         lastSuggestedDiscKey = '';
         scannedDiscKey = '';
@@ -1561,9 +1572,9 @@
         if (activeJob) window.goStep('step-ripping');
     };
 
-    window.clearQueuedRip = async function () {
+    window.clearQueuedRip = async function (id = null) {
         if (!ipcRenderer) return;
-        const res = await ipcRenderer.invoke('rip-disc-clear-queue').catch(() => null);
+        const res = await ipcRenderer.invoke('rip-disc-clear-queue', id || null).catch(() => null);
         if (res && res.state) applyBackgroundRipState(res.state);
         showToast('Removed queued rip');
     };
@@ -1575,7 +1586,12 @@
         const wasInQueueWizard = Boolean(queueMode);
         activeJob = st.active ? { background: true } : null;
         currentDiscEjected = Boolean(st.active && st.discEjected);
-        currentQueuedJob = st.queuedJob || null;
+        currentQueuedJobs = Array.isArray(st.queuedJobs) ? st.queuedJobs : (st.queuedJob ? [st.queuedJob] : []);
+        currentQueuedJob = st.queuedJob || currentQueuedJobs[0] || null;
+        const anyQueueReading = currentQueuedJobs.some(q => q.status === 'reading' || q.status === 'ejecting');
+        currentDriveAvailable = typeof st.driveAvailable === 'boolean'
+            ? Boolean(st.active && st.driveAvailable)
+            : Boolean(st.active && st.discEjected && !anyQueueReading);
         if (!st.active) queueMode = false;
         setBusy(Boolean(st.active) && !queueMode);
         renderPendingTransferBanner(st.pendingTransfer);
