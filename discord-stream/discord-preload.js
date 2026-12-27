@@ -445,6 +445,9 @@ const MAIN_WORLD_HOOK = `
           await new Promise(r => setTimeout(r, 500));
           const st = readStatus();
           if (st.inVoice) {
+            // Click the voice channel a second time (or RTC link) so Discord opens the Call / Cameras Grid
+            const rtcLink = document.querySelector('[class*="rtcConnectionStatus"] a, [class*="connection_"] a[href*="/channels/"]');
+            try { (rtcLink || chEl).click(); } catch (e) {}
             reportNow();
             return { ok: true, inVoice: true };
           }
@@ -509,14 +512,19 @@ const MAIN_WORLD_HOOK = `
         return { ok: false, mics: [], cams: [], message: e.message };
       }
     },
-    setPipMode: (enabled) => {
+    setPipMode: async (enabled) => {
       ensurePipStyles();
-      document.body.classList.toggle('sd-flyout-pip', Boolean(enabled));
       if (enabled) {
-        const rtcLink = document.querySelector('[class*="rtcConnectionStatus"] a, [class*="connection_"] a[href*="/channels/"]');
+        // Temporarily ensure sidebar is visible so clicking the RTC/voice channel link actually navigates to the Call / Cameras Grid
+        document.body.classList.remove('sd-flyout-pip');
+        const rtcLink = document.querySelector('[class*="rtcConnectionStatus"] a, [class*="connection_"] a[href*="/channels/"], [class*="modeConnected"] a');
         if (rtcLink) {
           try { rtcLink.click(); } catch (e) {}
+          await new Promise(r => setTimeout(r, 220));
         }
+        document.body.classList.add('sd-flyout-pip');
+      } else {
+        document.body.classList.remove('sd-flyout-pip');
       }
       return { ok: true };
     }

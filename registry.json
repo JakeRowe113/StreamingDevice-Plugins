@@ -82,7 +82,7 @@
       "id": "discord-stream",
       "name": "Discord Stream",
       "category": "Social & Sync",
-      "version": "2.0.1",
+      "version": "2.0.2",
       "author": "Rowe Network",
       "description": "Sign in to Discord, join any Voice Channel, talk with USB mic & camera, stream the entire StreamingDevice interface + echo-free TV system audio, and pop open a floating Call & Cameras flyout over any app.",
       "svgIcon": "discord",
